@@ -18,6 +18,20 @@ end-to-end test of the new functionality.
 | 9 | Live flow | headless GNU Radio flow → HDF5 with absolute time | done |
 | 10 | Band calibration | RFI peaks, passband response, useful band, MHz axes | done |
 
+## Release history
+
+Phases 0–10 were delivered as the initial commit; `pyproject.toml` carries the
+version, and the graph grows as the repository does.
+
+```mermaid
+---
+title: rfstream - release history
+---
+gitGraph
+    commit id: "rfstream v1.0.0" type: HIGHLIGHT
+    commit id: "docs: diagrams"
+```
+
 ## Phase 0 — freeze the contracts
 
 `StreamBlock`, `Observation`, `Spectrogram` and `Spectrum` are documented in

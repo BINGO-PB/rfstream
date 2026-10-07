@@ -108,6 +108,57 @@ Consequences that are enforced in code:
 | Flow | `rfstream.processors.gnuradio`, `python/gnuflow/` (external GNU Radio flow) |
 | Interaction | `rfstream.visualization.*`, `notebooks/`, `examples/` |
 
+The same map as a tree, spelled out to the module the table folds into
+`rfstream.analysis.*`:
+
+```mermaid
+---
+title: rfstream - module map
+---
+mindmap
+  root((rfstream))
+    Acquisition
+      fake.py
+      file.py
+      udp.py
+      protocol.py
+      fakeserver.py
+      rfstreamd.c
+    Client
+      client.py
+      core.py
+      control.py
+      device.py
+      observation.py
+      catalog.py
+      campaign.py
+      hdf5.py
+      xarray.py
+      types.py
+    Science
+      analysis
+        spectrometer.py
+        integration.py
+        baseline.py
+        bandpass.py
+        rfi.py
+        cu8.py
+        schema.py
+        windows.py
+        live.py
+      astronomy
+        hi.py
+    Flow
+      gnuradio.py
+      minicorneta.py
+    Interaction
+      holoviews.py
+      notebooks
+      examples
+    Tests
+      tests
+```
+
 ## The flow/processor seam
 
 The instrument's DSP lives in an external **flow** — a GNU Radio module such as
