@@ -32,6 +32,58 @@
 └──────────────────────────────────────────────────────────────┘
 ```
 
+## Deployment view
+
+The same stack as it is wired in the field: the appliance acquires, the
+workstation processes, and the two meet only across the network protocol. Note
+that the fake, file and UDP sources all satisfy the same `RFStream` contract, so
+a notebook changes backend by editing one target string.
+
+```mermaid
+---
+title: rfstream / MiniCorneta - deployment architecture
+---
+flowchart TB
+    SKY(["HI 21 cm sky"])
+
+    subgraph APP["MiniCorneta appliance - Raspberry Pi 3B+ - uirapuru 192.168.10.2"]
+        direction TB
+        DONGLE["RTL-SDR R820T<br/>native CU8 - 2.4 MS/s - no DSP"]
+        DAEMON["rfstreamd (C daemon)<br/>systemd: rfstreamd.service<br/>/etc/default/rfstreamd"]
+        DONGLE --> DAEMON
+    end
+
+    subgraph NET["network - two independent planes"]
+        direction LR
+        CTRL["control plane<br/>newline JSON - TCP 50001"]
+        DATA["data plane<br/>RFST v1 40 byte header + CU8 - UDP 50000"]
+    end
+
+    subgraph WS["Workstation - 192.168.10.100"]
+        direction TB
+        CLIENT["layer 2 - CLIENT<br/>RFClient / RFStream / Recorder / Catalog"]
+        SCIENCE["layer 3 - SCIENCE<br/>analysis + astronomy (xarray in, xarray out)"]
+        FLOW["FLOW SEAM<br/>processors.gnuradio to python/gnuflow"]
+        H5["HDF5SpectrumWriter<br/>observations/*.h5"]
+        NB["layer 4 - INTERACTION<br/>Jupyter - HoloViews"]
+
+        CLIENT --> SCIENCE
+        CLIENT --> FLOW
+        SCIENCE --> H5
+        FLOW --> H5
+        H5 --> NB
+    end
+
+    ALT["layer 1 - ACQUISITION<br/>FakeStream - FileStream - UDPStream - FakeServer"]
+
+    SKY --> DONGLE
+    DAEMON --> CTRL
+    DAEMON --> DATA
+    CTRL --> CLIENT
+    DATA --> CLIENT
+    ALT -.->|"same RFStream contract"| CLIENT
+```
+
 ## The one rule
 
 > **HoloViews does not know RFStream; RFStream does not know HoloViews. Both meet
@@ -79,6 +131,63 @@ Consequences:
   window functions, the integration accumulator) lives in `rfstream.analysis`, so
   it is tested without GNU Radio and stays consistent with the batch
   `Spectrometer`.
+
+## Live acquisition sequence
+
+The path from a notebook to HDF5 on the operator's side: the control plane
+occupies the first half, the streaming loop the second. The daemon counts
+datagrams; the client counts the gaps.
+
+```mermaid
+---
+title: rfstream - live acquisition to HDF5
+---
+sequenceDiagram
+    autonumber
+    actor NB as Notebook
+    participant RC as RFClient
+    participant CC as RFControlClient
+    participant D as rfstreamd (C)
+    participant U as UDPStream
+    participant P as GNURadioProcessor
+    participant F as SampleFeeder
+    participant S as SpectrumSink
+    participant H as HDF5SpectrumWriter
+
+    NB->>RC: configure(fc, fs, gain)
+    RC->>CC: {"cmd":"set", ...}
+    CC->>D: JSON over TCP 50001
+    D-->>CC: {"ok":true, state}
+    CC-->>RC: status
+    Note over RC: state = CONFIGURED
+
+    NB->>RC: start()
+    RC->>RC: bind UDP 50000
+    RC->>CC: {"cmd":"start"}
+    CC->>D: JSON over TCP 50001
+    Note over D: streaming = true<br/>reset sequence and sample_index
+    D-->>CC: {"ok":true, state}
+    Note over RC: state = STREAMING
+
+    NB->>RC: observe(duration, output, processor)
+    loop until duration elapses
+        D->>U: RFST v1 header + CU8 payload
+        U->>U: reassemble datagrams, count lost_packets
+        U->>RC: StreamBlock
+        RC->>P: process(blocks, observation_id)
+        P->>F: push(samples)
+        F->>S: CU8 samples through the channelizer
+        S->>H: append(power, timestamp)
+    end
+
+    NB->>RC: stop()
+    RC->>CC: {"cmd":"stop"}
+    CC->>D: JSON over TCP 50001
+    Note over D: streaming = false
+    RC->>U: close the UDP socket
+    H->>H: finalize()
+    Note over RC: state = CONFIGURED
+```
 
 ## Client state machine
 
