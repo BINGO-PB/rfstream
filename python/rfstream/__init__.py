@@ -1,0 +1,104 @@
+"""rfstream: minimal CU8 RF acquisition, recording and HI analysis stack.
+
+The package is layered so that each stage only knows the contract of the one
+below it::
+
+    interaction      Jupyter / HoloViews / applications
+    science          analysis + astronomy (xarray in, xarray out)
+    client           RFClient / RFStream / Observation + Recorder
+    acquisition      rfstreamd / FakeServer (CU8 over UDP)
+
+Importing this package only requires numpy.  xarray, HoloViews and astropy live
+behind the ``xarray``, ``viz`` and ``astro`` extras and are imported lazily.
+"""
+
+from __future__ import annotations
+
+from ._version import __version__
+from .campaign import (
+    CalibrationCampaign,
+    CampaignReport,
+    CampaignStage,
+    ChannelProduct,
+    StageProgress,
+    StageResult,
+    default_campaign_name,
+    default_stages,
+    inspect_product,
+)
+from .catalog import (
+    CatalogEntry,
+    CatalogError,
+    DuplicateObservationError,
+    ObservationCatalog,
+    UnknownObservationError,
+    validate_name,
+)
+from .client import ClientState, RFClient, RFClientError, RFClientStateError, RFStatus
+from .control import RFControlClient, RFControlError
+from .core import BUILTIN_PROCESSOR, CU8, Processor, RFStream, StreamBlock
+from .device import RFDevice
+from .fake import FakeStream
+from .fakeserver import FakeServer
+from .file import FileStream
+from .hdf5 import HDF5SpectrumWriter, read_spectra_hdf5
+from .observation import (
+    Observation,
+    ObservationMetadata,
+    ObservationProgress,
+    Recorder,
+    utc_now,
+)
+from .processors import FlowResult, GNURadioProcessor, load_flow
+from .protocol import HEADER_SIZE, PacketHeader
+from .udp import UDPStream
+from .xarray import XArrayReader
+
+__all__ = [
+    "BUILTIN_PROCESSOR",
+    "CU8",
+    "HEADER_SIZE",
+    "CalibrationCampaign",
+    "CampaignReport",
+    "CampaignStage",
+    "CatalogEntry",
+    "CatalogError",
+    "ChannelProduct",
+    "ClientState",
+    "DuplicateObservationError",
+    "FakeServer",
+    "FakeStream",
+    "FileStream",
+    "FlowResult",
+    "GNURadioProcessor",
+    "HDF5SpectrumWriter",
+    "Observation",
+    "ObservationCatalog",
+    "ObservationMetadata",
+    "ObservationProgress",
+    "PacketHeader",
+    "Processor",
+    "RFClient",
+    "RFClientError",
+    "RFClientStateError",
+    "RFControlClient",
+    "RFControlError",
+    "RFDevice",
+    "RFStatus",
+    "RFStream",
+    "Recorder",
+    "StageProgress",
+    "StageResult",
+    "StreamBlock",
+    "UDPStream",
+    "UnknownObservationError",
+    "XArrayReader",
+    "__version__",
+    "default_campaign_name",
+    "default_stages",
+    "inspect_product",
+    "load_flow",
+    "read_spectra_hdf5",
+    "utc_now",
+    "validate_name",
+]

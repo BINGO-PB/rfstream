@@ -1,0 +1,90 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rfstream"
+version = "1.0.0"
+description = "Minimal CU8 RF acquisition, reproducible recording and HI analysis stack"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+xarray = ["xarray>=2024.1"]
+hdf5 = ["h5py>=3.10"]
+viz = ["xarray>=2024.1", "holoviews>=1.19"]
+astro = ["xarray>=2024.1", "astropy>=6"]
+notebook = [
+    "xarray>=2024.1",
+    "holoviews>=1.19",
+    "panel>=1.4",
+    "astropy>=6",
+    "ipykernel>=6",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.16.9,<0.17",
+    "xarray>=2024.1",
+    "h5py>=3.10",
+    "holoviews>=1.19",
+    "astropy>=6",
+    "ipykernel>=6",
+]
+
+[project.scripts]
+rfstream-fakeserver = "rfstream.fakeserver:main"
+
+[tool.setuptools]
+package-dir = {"" = "python"}
+
+[tool.setuptools.packages.find]
+where = ["python"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+src = ["python", "tests", "examples"]
+target-version = "py310"
+# `plan.md` is a planning document: ruff would collapse the illustrative code
+# blocks it contains, so it stays out of the formatter's scope.
+extend-exclude = ["_build", "notebooks", "docs", "plan.md"]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "N",
+    "UP",
+    "ANN",
+    "D",
+    "SIM",
+    "PT",
+    "RUF",
+    "B",
+    "C4",
+    "RET",
+    "ARG",
+]
+ignore = [
+    "D203",   # incompatible with D211
+    "D213",   # incompatible with D212
+    "D401",   # imperative mood is too strict for short docstrings
+    "ANN401", # Any is legitimate in metadata dictionaries
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "D", "ARG", "S101"]
+"examples/**" = ["ANN", "D", "T201", "INP001"]
+
+[tool.ruff.format]
+quote-style = "double"

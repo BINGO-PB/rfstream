@@ -1,0 +1,24 @@
+version: 1
+project:
+  title: rfstream
+  description: Minimal CU8 RF acquisition, recording and HI 21-cm analysis stack
+  keywords:
+    - radio astronomy
+    - RTL-SDR
+    - HI 21-cm line
+    - xarray
+    - HoloViews
+  license: MIT
+  toc:
+    - file: docs/index.md
+    - file: docs/ARCHITECTURE.md
+    - file: docs/PROTOCOL.md
+    - file: docs/DATA_MODEL.md
+    - file: docs/HARDWARE.md
+    - file: docs/ROADMAP.md
+    - file: docs/DESIGN.md
+site:
+  template: book-theme
+  title: rfstream
+  options:
+    logo_text: rfstream

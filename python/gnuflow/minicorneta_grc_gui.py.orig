@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+#
+# SPDX-License-Identifier: GPL-3.0
+#
+# GNU Radio Python Flow Graph
+# Title: PFB 5ch critical sampling
+# GNU Radio version: 3.10.12.0
+
+from PyQt5 import Qt
+from gnuradio import qtgui
+from gnuradio import analog
+from gnuradio import blocks
+from gnuradio import fft
+from gnuradio.fft import window
+from gnuradio import filter
+from gnuradio.filter import firdes
+from gnuradio import gr
+import sys
+import signal
+from PyQt5 import Qt
+from argparse import ArgumentParser
+from gnuradio.eng_arg import eng_float, intx
+from gnuradio import eng_notation
+from gnuradio.filter import pfb
+import sip
+import threading
+
+
+class minicorneta(gr.top_block, Qt.QWidget):
+    def __init__(self):
+        gr.top_block.__init__(self, "PFB 5ch critical sampling", catch_exceptions=True)
+        Qt.QWidget.__init__(self)
+        self.setWindowTitle("PFB 5ch critical sampling")
+        qtgui.util.check_set_qss()
+        try:
+            self.setWindowIcon(Qt.QIcon.fromTheme("gnuradio-grc"))
+        except BaseException as exc:
+            print(f"Qt GUI: Could not set Icon: {str(exc)}", file=sys.stderr)
+        self.top_scroll_layout = Qt.QVBoxLayout()
+        self.setLayout(self.top_scroll_layout)
+        self.top_scroll = Qt.QScrollArea()
+        self.top_scroll.setFrameStyle(Qt.QFrame.NoFrame)
+        self.top_scroll_layout.addWidget(self.top_scroll)
+        self.top_scroll.setWidgetResizable(True)
+        self.top_widget = Qt.QWidget()
+        self.top_scroll.setWidget(self.top_widget)
+        self.top_layout = Qt.QVBoxLayout(self.top_widget)
+        self.top_grid_layout = Qt.QGridLayout()
+        self.top_layout.addLayout(self.top_grid_layout)
+
+        self.settings = Qt.QSettings("gnuradio/flowgraphs", "minicorneta")
+
+        try:
+            geometry = self.settings.value("geometry")
+            if geometry:
+                self.restoreGeometry(geometry)
+        except BaseException as exc:
+            print(f"Qt GUI: Could not restore geometry: {str(exc)}", file=sys.stderr)
+        self.flowgraph_started = threading.Event()
+
+        ##################################################
+        # Variables
+        ##################################################
+        self.samp_rate = samp_rate = 2e6
+        self.num_chans = num_chans = 5
+        self.chan_bw = chan_bw = samp_rate / num_chans
+        self.transition_bw = transition_bw = 0.20 * chan_bw
+        self.taps = taps = firdes.low_pass(
+            1, samp_rate, 0.49 * chan_bw, transition_bw, window.WIN_BLACKMAN_HARRIS
+        )
+        self.samp_rate_out = samp_rate_out = samp_rate / num_chans
+        self.fft_size = fft_size = 4096
+        self.chan_centers = chan_centers = [-2 * chan_bw, -chan_bw, 0, chan_bw, 2 * chan_bw]
+        self.ch_map = ch_map = [0, 1, 2, 3, 4]
+
+        ##################################################
+        # Blocks
+        ##################################################
+
+        self.qtgui_vector_sink_f_fullband = qtgui.vector_sink_f(
+            fft_size,
+            (-samp_rate / 2),
+            (samp_rate / fft_size),
+            "Frequencia (Hz)",
+            "Potencia (dB)",
+            "FULL BAND reconstruida",
+            1,  # Number of inputs
+            None,  # parent
+        )
+        self.qtgui_vector_sink_f_fullband.set_update_time(0.10)
+        self.qtgui_vector_sink_f_fullband.set_y_axis((-140), 10)
+        self.qtgui_vector_sink_f_fullband.enable_autoscale(False)
+        self.qtgui_vector_sink_f_fullband.enable_grid(True)
+        self.qtgui_vector_sink_f_fullband.set_x_axis_units("Hz")
+        self.qtgui_vector_sink_f_fullband.set_y_axis_units("")
+        self.qtgui_vector_sink_f_fullband.set_ref_level(0)
+
+        labels = ["", "", "", "", "", "", "", "", "", ""]
+        widths = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        colors = [
+            "magenta",
+            "red",
+            "green",
+            "black",
+            "cyan",
+            "magenta",
+            "yellow",
+            "dark red",
+            "dark green",
+            "dark blue",
+        ]
+        alphas = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+
+        for i in range(1):
+            if len(labels[i]) == 0:
+                self.qtgui_vector_sink_f_fullband.set_line_label(i, "Data {0}".format(i))
+            else:
+                self.qtgui_vector_sink_f_fullband.set_line_label(i, labels[i])
+            self.qtgui_vector_sink_f_fullband.set_line_width(i, widths[i])
+            self.qtgui_vector_sink_f_fullband.set_line_color(i, colors[i])
+            self.qtgui_vector_sink_f_fullband.set_line_alpha(i, alphas[i])
+
+        self._qtgui_vector_sink_f_fullband_win = sip.wrapinstance(
+            self.qtgui_vector_sink_f_fullband.qwidget(), Qt.QWidget
+        )
+        self.top_grid_layout.addWidget(self._qtgui_vector_sink_f_fullband_win, 2, 1, 1, 1)
+        for r in range(2, 3):
+            self.top_grid_layout.setRowStretch(r, 1)
+        for c in range(1, 2):
+            self.top_grid_layout.setColumnStretch(c, 1)
+        self.pfb_synthesizer_ccf_0 = filter.pfb_synthesizer_ccf(num_chans, taps, False)
+        self.pfb_synthesizer_ccf_0.set_channel_map([])
+        self.pfb_synthesizer_ccf_0.declare_sample_delay(0)
+        self.pfb_channelizer_ccf_0 = pfb.channelizer_ccf(num_chans, taps, 1, 0)
+        self.pfb_channelizer_ccf_0.set_channel_map(ch_map)
+        self.pfb_channelizer_ccf_0.declare_sample_delay(0)
+        self.fft_vxx_fullband = fft.fft_vcc(
+            fft_size, True, window.blackmanharris(fft_size), True, 1
+        )
+        self.blocks_throttle2_0 = blocks.throttle(
+            gr.sizeof_gr_complex * 1,
+            samp_rate,
+            True,
+            0
+            if "auto" == "auto"
+            else max(int(float(0.1) * samp_rate) if "auto" == "time" else int(0.1), 1),
+        )
+        self.blocks_stream_to_vector_fullband = blocks.stream_to_vector(
+            gr.sizeof_gr_complex * 1, fft_size
+        )
+        self.blocks_null_sink_fullband = blocks.null_sink(gr.sizeof_gr_complex * 1)
+        self.blocks_nlog10_ff_fullband = blocks.nlog10_ff(10, fft_size, 0)
+        self.blocks_complex_to_mag_squared_fullband = blocks.complex_to_mag_squared(fft_size)
+        self.analog_noise_source_x_0 = analog.noise_source_c(analog.GR_GAUSSIAN, 1, 0)
+
+        ##################################################
+        # Connections
+        ##################################################
+        self.connect((self.analog_noise_source_x_0, 0), (self.blocks_throttle2_0, 0))
+        self.connect(
+            (self.blocks_complex_to_mag_squared_fullband, 0), (self.blocks_nlog10_ff_fullband, 0)
+        )
+        self.connect((self.blocks_nlog10_ff_fullband, 0), (self.qtgui_vector_sink_f_fullband, 0))
+        self.connect((self.blocks_stream_to_vector_fullband, 0), (self.fft_vxx_fullband, 0))
+        self.connect((self.blocks_throttle2_0, 0), (self.pfb_channelizer_ccf_0, 0))
+        self.connect((self.fft_vxx_fullband, 0), (self.blocks_complex_to_mag_squared_fullband, 0))
+        self.connect((self.pfb_channelizer_ccf_0, 1), (self.pfb_synthesizer_ccf_0, 1))
+        self.connect((self.pfb_channelizer_ccf_0, 0), (self.pfb_synthesizer_ccf_0, 0))
+        self.connect((self.pfb_channelizer_ccf_0, 2), (self.pfb_synthesizer_ccf_0, 2))
+        self.connect((self.pfb_channelizer_ccf_0, 3), (self.pfb_synthesizer_ccf_0, 3))
+        self.connect((self.pfb_channelizer_ccf_0, 4), (self.pfb_synthesizer_ccf_0, 4))
+        self.connect((self.pfb_synthesizer_ccf_0, 0), (self.blocks_null_sink_fullband, 0))
+        self.connect((self.pfb_synthesizer_ccf_0, 0), (self.blocks_stream_to_vector_fullband, 0))
+
+    def closeEvent(self, event):
+        self.settings = Qt.QSettings("gnuradio/flowgraphs", "minicorneta")
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.stop()
+        self.wait()
+
+        event.accept()
+
+    def get_samp_rate(self):
+        return self.samp_rate
+
+    def set_samp_rate(self, samp_rate):
+        self.samp_rate = samp_rate
+        self.set_chan_bw(self.samp_rate / self.num_chans)
+        self.set_samp_rate_out(self.samp_rate / self.num_chans)
+        self.set_taps(
+            firdes.low_pass(
+                1,
+                self.samp_rate,
+                0.49 * self.chan_bw,
+                self.transition_bw,
+                window.WIN_BLACKMAN_HARRIS,
+            )
+        )
+        self.blocks_throttle2_0.set_sample_rate(self.samp_rate)
+        self.qtgui_vector_sink_f_fullband.set_x_axis(
+            (-self.samp_rate / 2), (self.samp_rate / self.fft_size)
+        )
+
+    def get_num_chans(self):
+        return self.num_chans
+
+    def set_num_chans(self, num_chans):
+        self.num_chans = num_chans
+        self.set_chan_bw(self.samp_rate / self.num_chans)
+        self.set_samp_rate_out(self.samp_rate / self.num_chans)
+
+    def get_chan_bw(self):
+        return self.chan_bw
+
+    def set_chan_bw(self, chan_bw):
+        self.chan_bw = chan_bw
+        self.set_chan_centers([-2 * self.chan_bw, -self.chan_bw, 0, self.chan_bw, 2 * self.chan_bw])
+        self.set_taps(
+            firdes.low_pass(
+                1,
+                self.samp_rate,
+                0.49 * self.chan_bw,
+                self.transition_bw,
+                window.WIN_BLACKMAN_HARRIS,
+            )
+        )
+        self.set_transition_bw(0.20 * self.chan_bw)
+
+    def get_transition_bw(self):
+        return self.transition_bw
+
+    def set_transition_bw(self, transition_bw):
+        self.transition_bw = transition_bw
+        self.set_taps(
+            firdes.low_pass(
+                1,
+                self.samp_rate,
+                0.49 * self.chan_bw,
+                self.transition_bw,
+                window.WIN_BLACKMAN_HARRIS,
+            )
+        )
+
+    def get_taps(self):
+        return self.taps
+
+    def set_taps(self, taps):
+        self.taps = taps
+        self.pfb_channelizer_ccf_0.set_taps(self.taps)
+        self.pfb_synthesizer_ccf_0.set_taps(self.taps)
+
+    def get_samp_rate_out(self):
+        return self.samp_rate_out
+
+    def set_samp_rate_out(self, samp_rate_out):
+        self.samp_rate_out = samp_rate_out
+
+    def get_fft_size(self):
+        return self.fft_size
+
+    def set_fft_size(self, fft_size):
+        self.fft_size = fft_size
+        self.fft_vxx_fullband.set_window(window.blackmanharris(self.fft_size))
+        self.qtgui_vector_sink_f_fullband.set_x_axis(
+            (-self.samp_rate / 2), (self.samp_rate / self.fft_size)
+        )
+
+    def get_chan_centers(self):
+        return self.chan_centers
+
+    def set_chan_centers(self, chan_centers):
+        self.chan_centers = chan_centers
+
+    def get_ch_map(self):
+        return self.ch_map
+
+    def set_ch_map(self, ch_map):
+        self.ch_map = ch_map
+        self.pfb_channelizer_ccf_0.set_channel_map(self.ch_map)
+
+
+def main(top_block_cls=minicorneta, options=None):
+
+    qapp = Qt.QApplication(sys.argv)
+
+    tb = top_block_cls()
+
+    tb.start()
+    tb.flowgraph_started.set()
+
+    tb.show()
+
+    def sig_handler(sig=None, frame=None):
+        tb.stop()
+        tb.wait()
+
+        Qt.QApplication.quit()
+
+    signal.signal(signal.SIGINT, sig_handler)
+    signal.signal(signal.SIGTERM, sig_handler)
+
+    timer = Qt.QTimer()
+    timer.start(500)
+    timer.timeout.connect(lambda: None)
+
+    qapp.exec_()
+
+
+if __name__ == "__main__":
+    main()

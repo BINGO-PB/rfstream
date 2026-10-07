@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+notebooks/.outputs_backup/
+
+# Build artefacts
+_build/
+daemon/rfstreamd
+observations/
+
+# Local tooling
+.myst/
+node_modules/
+
+# Local backups
+.galactic_hi.real-outputs.bak.ipynb.bak

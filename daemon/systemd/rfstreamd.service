@@ -1,0 +1,31 @@
+[Unit]
+Description=rfstreamd RTL-SDR to UDP CU8 acquisition daemon
+After=network-online.target
+Wants=network-online.target
+# The dongle can drop off the bus on a brownout and come back seconds later, so
+# never stop retrying.  With the default start limit a flapping USB device would
+# push the unit into `failed` and leave the control port closed for good.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/rfstreamd
+ExecStart=/usr/local/bin/rfstreamd $RFSTREAMD_ARGS
+# The daemon exits non-zero when the read loop loses the device (see main() in
+# src/rfstreamd.c), which is what makes this restart actually effective.
+Restart=on-failure
+RestartSec=2
+# The daemon leaves on SIGTERM in well under a second; the margin covers a stuck
+# USB transfer, which is the one case it cannot interrupt.
+TimeoutStopSec=5
+
+# The dongle appears as root:plugdev mode 0666 through the udev rules shipped by
+# the rtl-sdr package, so no privileges are needed.  PrivateDevices is
+# deliberately not set: it would hide /dev/bus/usb and the tuner with it.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

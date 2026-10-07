@@ -1,0 +1,102 @@
+# rfstream v1.0
+
+A small, honest radio astronomy stack: acquire CU8 IQ from an RTL-SDR, record it
+without losing a single sample, turn it into a waterfall, remove a baseline and
+finally look at the 21-cm line in km/s.
+
+The design goal is that **the same code runs in a notebook, in a script and in
+an application**, and that switching from simulated data to real hardware
+validates a backend rather than rewriting a pipeline.
+
+```{note}
+Everything below is exercised by the test suite, and the definition of done is a
+notebook short enough to read in one screen: see the "Definition of done" below.
+```
+
+## Quickstart
+
+Install the client and the extras you need:
+
+```bash
+python -m pip install -e '.[notebook]'
+```
+
+Simulated hardware, no RTL-SDR required, in two terminals:
+
+```bash
+# terminal 1: daemon
+rfstream-fakeserver --data-host 127.0.0.1
+
+# terminal 2: notebook / script
+python examples/remote_fake_xarray.py
+```
+
+Acquire, record, analyse and plot:
+
+```python
+from rfstream import RFClient
+from rfstream.analysis import Spectrometer, remove_baseline
+from rfstream.astronomy import HISpectrum
+from rfstream.visualization import hv_baseline, hv_hi_spectrum, hv_waterfall
+
+radio = RFClient("127.0.0.1")
+radio.configure(center_frequency=1_420_405_751.0, sample_rate=2.4e6, gain=40)
+radio.start()
+
+obs = radio.observe(duration=300, output="galactic_hi_001.cu8")
+radio.stop()
+
+waterfall = Spectrometer(nfft=4096, integration=1.0).process(obs)
+hv_waterfall(waterfall)
+
+spectrum = waterfall.power.mean("time")
+result = remove_baseline(spectrum, degree=3, mask=[(1_420_305_751.0, 1_420_505_751.0)])
+hv_baseline(result)
+
+hi = HISpectrum(result).to_lsrk(observer, pointing)
+hv_hi_spectrum(hi)
+```
+
+## Layers
+
+```text
+4. INTERACTION      notebook, HoloViews, applications
+3. SCIENCE          analysis + astronomy            (xarray)
+2. CLIENT           RFClient, Observation, Recorder, ObservationCatalog, HDF5
+1. ACQUISITION      rfstreamd / FakeServer          (CU8 over UDP)
+
+   FLOW            GNU Radio flow driven by GNURadioProcessor (external module)
+```
+
+The single rule that keeps this maintainable:
+
+> HoloViews does not know RFStream, RFStream does not know HoloViews; they meet
+> through xarray.
+
+## Documented contracts
+
+* [Architecture](ARCHITECTURE.md) — the four layers, the state machine, the boundaries.
+* [Protocol](PROTOCOL.md) — CU8 wire format v1 and the JSON control plane.
+* [Data model](DATA_MODEL.md) — `StreamBlock`, `Observation`, spectrogram, spectrum, HI.
+* [Hardware](HARDWARE.md) — installing and validating the RTL-SDR path.
+* [Roadmap](ROADMAP.md) — phases, deliverables and current status.
+
+## Quality gates
+
+```bash
+make test        # pytest, including the end-to-end pipeline and the fake daemon
+make lint        # ruff check
+make format      # ruff format
+make flow-check  # headless GNU Radio flow + processor (needs gnuradio, h5py)
+make docs        # myst lint + build
+```
+
+## Deliberate non-goals for v1.0
+
+Full-polarisation calibration, absolute flux, pulsar folding, fast transient
+detection, multi-channel acquisition, retransmission of lost packets and hardware
+timestamps. The data model leaves room for them without breaking the recorded
+files. A hot/cold calibration *is* supported (`remove_baseline(method="cold")`),
+and so is band treatment (`remove_peaks` for the RFI peaks, `bandpass_response`
+for the shape of the receiver, `bandpass_window` for the useful 90 %); what is
+still missing is the gain that would make `temperature` a full flux measurement.

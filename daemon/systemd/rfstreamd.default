@@ -1,0 +1,9 @@
+# Arguments for rfstreamd.  See `rfstreamd --help` for the full list.
+#
+# --host is where the DATA goes: the machine that runs the notebook.  The control
+# plane listens on TCP 50001 and the data plane sends to UDP 50000, so both must
+# be allowed by this host's firewall for that address (see docs/HARDWARE.md).
+#
+# Settings may also be changed at runtime with `RFClient.configure()`, which the
+# daemon accepts while streaming.
+RFSTREAMD_ARGS="--host 192.168.10.100 --freq 1420405751 --rate 2400000 --gain auto"
