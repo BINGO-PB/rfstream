@@ -62,6 +62,11 @@ from .recovery import (
     inspect_session,
     retry,
 )
+from .service import (
+    ObservationEvent,
+    ObservationService,
+    ObservationSettings,
+)
 from .xarray import XArrayReader
 
 __all__ = [
@@ -86,8 +91,11 @@ __all__ = [
     "JsonFormatter",
     "Observation",
     "ObservationCatalog",
+    "ObservationEvent",
     "ObservationMetadata",
     "ObservationProgress",
+    "ObservationService",
+    "ObservationSettings",
     "PacketHeader",
     "Processor",
     "RFClient",
