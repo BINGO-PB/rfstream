@@ -23,14 +23,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from .logs import get_logger
-from .observation import (
+from .domain.observations import (
     Observation,
     ObservationMetadata,
     data_path_for,
     metadata_path_for,
     utc_now,
 )
+from .logs import get_logger
 from .types import Hertz, SampleCount, SampleRate, Seconds
 
 logger = get_logger(__name__)

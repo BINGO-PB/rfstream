@@ -22,6 +22,12 @@ SAMPLE_RATE = 240_000.0
 CENTER_FREQUENCY = 1_420_405_751.0
 
 
+def make_device(uri: str) -> RFDevice:
+    """Construct the deprecated factory, asserting that it warns."""
+    with pytest.warns(DeprecationWarning, match="superseded by RFClient"):
+        return RFDevice(uri)
+
+
 def write_capture(directory: Path, *, nsamples: int = 1_000, fmt: str = "CU8") -> Path:
     """Write a CU8 payload plus its JSON sidecar and return the payload path."""
     payload = directory / "capture.cu8"
@@ -118,7 +124,7 @@ def test_a_missing_payload_is_reported(tmp_path: Path) -> None:
 
 
 def test_the_device_factory_builds_a_fake_stream() -> None:
-    device = RFDevice("fake://")
+    device = make_device("fake://")
     device.set_sample_rate(1.2e6)
     device.set_center_freq(CENTER_FREQUENCY)
     stream = device.setup_stream()
@@ -129,28 +135,28 @@ def test_the_device_factory_builds_a_fake_stream() -> None:
 
 
 def test_the_device_factory_builds_a_udp_stream() -> None:
-    stream = RFDevice("udp://127.0.0.1:50123").setup_stream()
+    stream = make_device("udp://127.0.0.1:50123").setup_stream()
     assert isinstance(stream, UDPStream)
     assert (stream.host, stream.port) == ("127.0.0.1", 50123)
 
 
 def test_the_device_factory_uses_the_udp_defaults() -> None:
-    stream = RFDevice("udp://").setup_stream()
+    stream = make_device("udp://").setup_stream()
     assert (stream.host, stream.port) == ("0.0.0.0", 50_000)
 
 
 def test_the_device_factory_builds_a_file_stream(tmp_path: Path) -> None:
     payload = write_capture(tmp_path)
-    stream = RFDevice(f"file://{payload}").setup_stream()
+    stream = make_device(f"file://{payload}").setup_stream()
     assert isinstance(stream, FileStream)
     assert stream.path == payload
 
 
 def test_the_device_factory_rejects_an_unknown_scheme() -> None:
     with pytest.raises(ValueError, match="unsupported RFDevice URI"):
-        RFDevice("soapy://driver=rtlsdr").setup_stream()
+        make_device("soapy://driver=rtlsdr").setup_stream()
 
 
 def test_the_device_factory_rejects_a_non_cu8_format() -> None:
     with pytest.raises(ValueError, match="CU8 only"):
-        RFDevice("fake://").setup_stream("CS16")
+        make_device("fake://").setup_stream("CS16")

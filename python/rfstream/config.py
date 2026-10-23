@@ -88,6 +88,10 @@ _SECTIONS: Final[dict[str, str]] = {
     "log_level": "logging",
     "log_format": "logging",
     "name_template": "naming",
+    "uhd_args": "uhd",
+    "uhd_antenna": "uhd",
+    "uhd_subdev": "uhd",
+    "uhd_clock_rate": "uhd",
 }
 """Config-file section holding each setting, keyed by field name."""
 
@@ -98,6 +102,10 @@ _ENV_NAMES: Final[dict[str, str]] = {
     "log_level": "RFSTREAM_LOG_LEVEL",
     "log_format": "RFSTREAM_LOG_FORMAT",
     "name_template": "RFSTREAM_NAME_TEMPLATE",
+    "uhd_args": "RFSTREAM_UHD_ARGS",
+    "uhd_antenna": "RFSTREAM_UHD_ANTENNA",
+    "uhd_subdev": "RFSTREAM_UHD_SUBDEV",
+    "uhd_clock_rate": "RFSTREAM_UHD_CLOCK_RATE",
 }
 """Environment variable overriding each setting."""
 
@@ -108,6 +116,10 @@ _FILE_KEYS: Final[dict[str, str]] = {
     "log_level": "level",
     "log_format": "format",
     "name_template": "template",
+    "uhd_args": "args",
+    "uhd_antenna": "antenna",
+    "uhd_subdev": "subdev",
+    "uhd_clock_rate": "clock_rate",
 }
 """Config-file key for each setting."""
 
@@ -274,6 +286,10 @@ class RuntimeConfig:
         log_format: ``"text"`` for humans, ``"json"`` for machines.
         name_template: Template of generated names; supports ``{name}`` and
             ``{timestamp}``.
+        uhd_args: UHD device arguments, e.g. ``type=b200,addr=192.168.10.50``.
+        uhd_antenna: RX antenna port of a USRP.
+        uhd_subdev: Daughterboard slot, e.g. ``A:0``.
+        uhd_clock_rate: Master clock rate of a USRP, in hertz.
 
     Raises:
         ConfigError: If any value is outside the supported set.
@@ -285,6 +301,10 @@ class RuntimeConfig:
     log_level: str = "INFO"
     log_format: str = "text"
     name_template: str = DEFAULT_NAME_TEMPLATE
+    uhd_args: str = ""
+    uhd_antenna: str = "RX2"
+    uhd_subdev: str | None = None
+    uhd_clock_rate: float | None = None
     source: Path | None = field(default=None, compare=False)
     """Config file the values came from, when any."""
 
@@ -316,6 +336,11 @@ class RuntimeConfig:
             ) from exc
         if not template:
             raise ConfigError("name template renders an empty name")
+        if self.uhd_clock_rate is not None:
+            rate = float(self.uhd_clock_rate)
+            if rate <= 0:
+                raise ConfigError(f"uhd_clock_rate must be positive, got {rate}")
+            object.__setattr__(self, "uhd_clock_rate", rate)
 
     @property
     def catalog_path(self) -> Path:

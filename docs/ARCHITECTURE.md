@@ -100,16 +100,27 @@ Consequences that are enforced in code:
 
 ## Module map
 
-| Layer | Modules |
-|---|---|
-| Acquisition | `rfstream.fake`, `rfstream.file`, `rfstream.udp`, `rfstream.protocol`, `rfstream.fakeserver`, `daemon/src/rfstreamd.c` |
-| Client | `rfstream.client`, `rfstream.observation`, `rfstream.catalog`, `rfstream.core`, `rfstream.control`, `rfstream.device`, `rfstream.hdf5`, `rfstream.xarray` |
-| Science | `rfstream.analysis.*` (numpy cores in `baseline`, `bandpass`, `rfi`; xarray contracts in `schema`), `rfstream.astronomy.*` |
-| Flow | `rfstream.processors.gnuradio`, `python/gnuflow/` (external GNU Radio flow) |
-| Interaction | `rfstream.visualization.*`, `notebooks/`, `examples/` |
+The package is split in three packages plus the existing science and interaction
+layers.  The direction is one-way and checked by `tests/test_architecture.py`:
 
-The same map as a tree, spelled out to the module the table folds into
-`rfstream.analysis.*`:
+    domain  <-  infrastructure  <-  application
+
+| Package | Modules | May import |
+|---|---|---|
+| `rfstream.domain` | `backends` (Protocol), `observations` (model), `session` (retry policy), `errors`, `defaults` | numpy |
+| `rfstream.infrastructure` | `backends.{fake,file,udp,remote,uhd}` (sources + client adapters), `storage.{hdf5,recorder}` | domain, numpy, h5py |
+| Application | `client`, `catalog`, `campaign`, `recovery`, `fakeserver`, `control`, `device` (deprecated) | domain, infrastructure |
+| Domain core | `core` (`RFStream`, `StreamBlock`, `Processor`), `types`, `protocol` | numpy |
+| Science | `rfstream.analysis.*` (numpy cores in `baseline`, `bandpass`, `rfi`; xarray contracts in `schema`), `rfstream.astronomy.*` | core, types |
+| Flow | `rfstream.processors.gnuradio`, `python/gnuflow/` (external GNU Radio flow) | domain |
+| Interaction | `rfstream.visualization.*`, `notebooks/`, `examples/` | science |
+
+The top-level modules `rfstream.fake`, `.file`, `.udp`, `.uhd`, `.hdf5` and
+`.observation` remain as **compatibility shims** that re-export the moved
+symbols, so `from rfstream.observation import Recorder` keeps working; internal
+code imports the real modules and a test enforces that.
+
+The same map as a tree:
 
 ```mermaid
 ---
@@ -117,24 +128,34 @@ title: rfstream - module map
 ---
 mindmap
   root((rfstream))
-    Acquisition
-      fake.py
-      file.py
-      udp.py
-      protocol.py
-      fakeserver.py
-      rfstreamd.c
-    Client
+    domain
+      backends.py
+      observations.py
+      session.py
+      errors.py
+      defaults.py
+    infrastructure
+      backends
+        fake.py
+        file.py
+        udp.py
+        remote.py
+        uhd.py
+      storage
+        hdf5.py
+        recorder.py
+    Application
       client.py
-      core.py
-      control.py
-      device.py
-      observation.py
       catalog.py
       campaign.py
-      hdf5.py
-      xarray.py
+      recovery.py
+      fakeserver.py
+      control.py
+      device.py
+    Domain core
+      core.py
       types.py
+      protocol.py
     Science
       analysis
         spectrometer.py
@@ -286,14 +307,21 @@ diagnostics.
 
 ## Two backends, one API
 
-`RFClient.fake()` and `RFClient("host")` expose identical behaviour:
+`RFClient.fake()`, `RFClient("host")` and `RFClient("uhd://addr")` expose
+identical behaviour; only the backend object changes:
 
-| Concern | Fake backend | Remote backend |
-|---|---|---|
-| Control | in-process state | newline JSON over TCP |
-| Data | generated blocks | CU8 datagrams over UDP |
-| Pacing | on demand | wall-clock paced by the daemon |
-| Packet loss | always zero | measured and reported |
+| Concern | Fake backend | Remote backend | USRP backend |
+|---|---|---|---|
+| Control | in-process state | newline JSON over TCP | `pyuhd` calls |
+| Data | generated blocks | CU8 datagrams over UDP | `fc32` buffers over Ethernet |
+| Pacing | on demand | wall-clock paced by the daemon | paced by the device |
+| Packet loss | always zero | measured and reported | overflows counted |
+| Host in the path | none | Raspberry Pi (rfstreamd) | none |
+
+The USRP needs no appliance: the device is already on the LAN, which is why the
+RTL-SDR path has a daemon and this one does not.  Everything above the transport
+— `configure`/`start`/`observe`, `StreamBlock`, CU8 recording, analysis — is the
+same code.
 
 Fake options (`seed`, `signal_frequency`, ...) are rejected for host targets so
 that a notebook cannot silently ignore a tuning request.

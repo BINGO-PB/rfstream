@@ -24,26 +24,37 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Final, Protocol, runtime_checkable
-from urllib.parse import urlparse
+from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 from numpy.typing import NDArray
 
 from .catalog import ObservationCatalog, validate_name
-from .control import RFControlClient, RFControlError
+from .config import RuntimeConfig
 from .core import BUILTIN_PROCESSOR, CU8, Processor, StreamBlock
-from .fake import FakeStream
-from .logs import get_logger
-from .observation import (
+from .domain.backends import Backend
+from .domain.defaults import (
+    DEFAULT_CENTER_FREQUENCY,
+    DEFAULT_CONTROL_PORT,
+    DEFAULT_DATA_PORT,
+    DEFAULT_SAMPLE_RATE,
+    DEFAULT_TIMEOUT,
+)
+from .domain.errors import RFClientError, RFClientStateError
+from .domain.observations import (
     DATA_SUFFIX,
     DEFAULT_BLOCK_SAMPLES,
     Observation,
     ObservationMetadata,
     ObservationProgress,
-    Recorder,
     utc_now,
 )
+from .infrastructure.backends.fake import FakeBackend
+from .infrastructure.backends.remote import RemoteBackend
+from .infrastructure.backends.uhd import UHDBackend
+from .infrastructure.storage.recorder import Recorder
+from .logs import get_logger
 from .recovery import RestartPolicy, SessionJournal
 from .types import (
     GainSetting,
@@ -53,30 +64,8 @@ from .types import (
     SampleRate,
     Seconds,
 )
-from .udp import UDPStream
 
 logger = get_logger(__name__)
-
-DEFAULT_CONTROL_PORT: Final[int] = 50_001
-"""Default TCP port of the daemon control plane."""
-
-DEFAULT_DATA_PORT: Final[int] = 50_000
-"""Default UDP port carrying the CU8 data plane."""
-
-DEFAULT_SAMPLE_RATE: Final[SampleRate] = 2.4e6
-"""Default complex sample rate in samples per second."""
-
-DEFAULT_CENTER_FREQUENCY: Final[Hertz] = 1_420_000_000.0
-"""Default tuner centre frequency in hertz (HI band, 1420 MHz)."""
-
-DEFAULT_FAKE_SIGNAL_FREQUENCY: Final[Hertz] = 1_420_405_750.0
-"""Default fake line frequency in hertz (redshifted HI)."""
-
-DEFAULT_TIMEOUT: Final[Seconds] = 2.0
-"""Default control-plane timeout in seconds."""
-
-DEFAULT_GAIN: Final[GainSetting] = "auto"
-"""Default gain request."""
 
 
 class ClientState(str, Enum):
@@ -90,14 +79,6 @@ class ClientState(str, Enum):
     def __str__(self) -> str:
         """Return the state value, for readable logs."""
         return self.value
-
-
-class RFClientError(RuntimeError):
-    """Base class for client-level failures."""
-
-
-class RFClientStateError(RFClientError):
-    """Raised when an operation is not valid in the current state."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,213 +116,21 @@ class RFStatus:
     remote: Mapping[str, Any] = field(default_factory=dict)
 
 
-@runtime_checkable
-class _Backend(Protocol):
-    """Internal contract implemented by the fake and remote backends."""
-
-    source: str
-
-    def configure(
-        self,
-        *,
-        center_frequency: Hertz | None,
-        sample_rate: SampleRate | None,
-        gain: GainSetting | None,
-        extra: Mapping[str, Any],
-    ) -> None:
-        """Apply a configuration request."""
-        ...
-
-    def start(self) -> None:
-        """Start streaming."""
-        ...
-
-    def stop(self) -> None:
-        """Stop streaming."""
-        ...
-
-    def read(self, nsamples: SampleCount) -> StreamBlock:
-        """Read a block of samples."""
-        ...
-
-    def fields(self) -> Mapping[str, Any]:
-        """Return the backend status as a mapping."""
-        ...
-
-    def close(self) -> None:
-        """Release backend resources."""
-        ...
-
-
-@dataclass(slots=True)
-class _FakeBackend:
-    """In-process backend reproducing the daemon behaviour without sockets."""
-
-    options: Mapping[str, Any] = field(default_factory=dict)
-    source: str = "fake"
-    sample_rate: SampleRate = DEFAULT_SAMPLE_RATE
-    center_frequency: Hertz = DEFAULT_CENTER_FREQUENCY
-    gain: GainSetting | None = DEFAULT_GAIN
-    streaming: bool = False
-    stream: FakeStream | None = None
-
-    def configure(
-        self,
-        *,
-        center_frequency: Hertz | None,
-        sample_rate: SampleRate | None,
-        gain: GainSetting | None,
-        extra: Mapping[str, Any],
-    ) -> None:
-        """Store the requested settings; the fake applies them on start."""
-        if center_frequency is not None:
-            self.center_frequency = center_frequency
-        if sample_rate is not None:
-            self.sample_rate = sample_rate
-        if gain is not None:
-            self.gain = gain
-        if extra:
-            raise RFClientError(
-                f"the fake backend does not support these settings: {sorted(extra)}"
-            )
-
-    def start(self) -> None:
-        """Create and start a fresh fake stream."""
-        if self.stream is not None:
-            self.stream.stop()
-        options = dict(self.options)
-        options.setdefault("signal_frequency", DEFAULT_FAKE_SIGNAL_FREQUENCY)
-        self.stream = FakeStream(
-            sample_rate=self.sample_rate,
-            center_frequency=self.center_frequency,
-            **options,
-        )
-        self.stream.start()
-        self.streaming = True
-
-    def stop(self) -> None:
-        """Stop and drop the fake stream; idempotent."""
-        if self.stream is not None:
-            self.stream.stop()
-            self.stream = None
-        self.streaming = False
-
-    def read(self, nsamples: SampleCount) -> StreamBlock:
-        """Read from the fake stream."""
-        if self.stream is None:
-            raise RFClientStateError("the fake backend is not streaming")
-        return self.stream.read(nsamples)
-
-    def fields(self) -> Mapping[str, Any]:
-        """Report the fake device status."""
-        return {
-            "streaming": self.streaming,
-            "sample_rate": self.sample_rate,
-            "center_frequency": self.center_frequency,
-            "gain": self.gain,
-            "data_host": "local",
-            "data_port": 0,
-            "format": CU8,
-            "protocol": 1,
-        }
-
-    def close(self) -> None:
-        """Stop the fake stream."""
-        self.stop()
-
-
-@dataclass(slots=True)
-class _RemoteBackend:
-    """Backend talking to ``rfstreamd`` (or ``rfstream-fakeserver``)."""
-
-    host: str
-    control_port: int = DEFAULT_CONTROL_PORT
-    data_port: int = DEFAULT_DATA_PORT
-    timeout: Seconds = DEFAULT_TIMEOUT
-    bind_host: str = "0.0.0.0"
-    stream_timeout: Seconds | None = None
-    source: str = "udp"
-    control: RFControlClient = field(init=False)
-    stream: UDPStream | None = field(default=None, init=False)
-
-    def __post_init__(self) -> None:
-        """Create the control client."""
-        self.control = RFControlClient(self.host, self.control_port, self.timeout)
-
-    def configure(
-        self,
-        *,
-        center_frequency: Hertz | None,
-        sample_rate: SampleRate | None,
-        gain: GainSetting | None,
-        extra: Mapping[str, Any],
-    ) -> None:
-        """Push a ``set`` request to the daemon."""
-        params: dict[str, Any] = dict(extra)
-        if center_frequency is not None:
-            params["center_frequency"] = int(center_frequency)
-        if sample_rate is not None:
-            params["sample_rate"] = int(sample_rate)
-        if gain is not None:
-            params["gain"] = gain
-        if not params:
-            raise RFClientError("configure() needs at least one setting")
-        self.control.request("set", **params)
-
-    def start(self) -> None:
-        """Bind the data socket before asking the daemon to stream."""
-        if self.stream is None:
-            self.stream = UDPStream(self.bind_host, self.data_port, timeout=self.stream_timeout)
-        self.stream.start()
-        try:
-            self.control.start()
-        except RFControlError:
-            self.stream.stop()
-            self.stream = None
-            raise
-
-    def stop(self) -> None:
-        """Stop the daemon, then release the data socket."""
-        try:
-            if self.stream is not None:
-                self.control.stop()
-        finally:
-            if self.stream is not None:
-                self.stream.stop()
-                self.stream = None
-
-    def read(self, nsamples: SampleCount) -> StreamBlock:
-        """Read from the UDP data plane."""
-        if self.stream is None:
-            raise RFClientStateError("the remote backend is not streaming")
-        return self.stream.read(nsamples)
-
-    def fields(self) -> Mapping[str, Any]:
-        """Query the daemon control plane."""
-        return self.control.status()
-
-    def close(self) -> None:
-        """Best-effort stop followed by socket release."""
-        try:
-            self.stop()
-        except (RFClientError, OSError):
-            if self.stream is not None:  # pragma: no cover - defensive cleanup
-                self.stream.stop()
-                self.stream = None
-
-
 class RFClient:
     """Single entry point to configure, acquire and record RF data.
 
     Args:
-        target: ``"fake://"`` for the in-process simulator, otherwise a daemon
-            host such as ``"raspberry.local"``, ``"tcp://host:50001"`` or
+        target: ``"fake://"`` for the in-process simulator, ``"uhd://"`` for a
+            USRP reached directly over Ethernet, otherwise a daemon host such as
+            ``"raspberry.local"``, ``"tcp://host:50001"`` or
             ``"udp://host:50000"``.
         control_port: TCP port of the control plane for host targets.
         data_port: UDP port receiving the data plane for host targets.
         timeout: Control-plane timeout in seconds.
         bind_host: Local interface used to receive the UDP data plane.
         stream_timeout: Optional UDP read timeout in seconds.
+        config: Runtime configuration; a USRP target reads its ``[uhd]`` section
+            from here (address, antenna, subdevice, clock rate).
         **fake_options: Extra keyword arguments forwarded to
             :class:`~rfstream.fake.FakeStream`; only valid for ``fake://``.
 
@@ -366,10 +155,12 @@ class RFClient:
         timeout: Seconds = DEFAULT_TIMEOUT,
         bind_host: str = "0.0.0.0",
         stream_timeout: Seconds | None = None,
+        config: RuntimeConfig | None = None,
         **fake_options: Any,
     ) -> None:
         """Initialise the client and construct its backend."""
         self.target = str(target)
+        self.config = config
         self._lock = threading.RLock()
         self._state = ClientState.DISCONNECTED
         self._samples_received: SampleCount = 0
@@ -382,6 +173,7 @@ class RFClient:
             bind_host=bind_host,
             stream_timeout=stream_timeout,
             fake_options=fake_options,
+            config=config,
         )
 
     @classmethod
@@ -406,16 +198,19 @@ class RFClient:
         bind_host: str,
         stream_timeout: Seconds | None,
         fake_options: Mapping[str, Any],
-    ) -> _Backend:
+        config: RuntimeConfig | None = None,
+    ) -> Backend:
         """Parse ``target`` and construct the matching backend."""
         parsed = urlparse(self.target if "://" in self.target else f"tcp://{self.target}")
         scheme = parsed.scheme.lower()
         if scheme == "fake":
-            return _FakeBackend(options=dict(fake_options))
+            return FakeBackend(options=dict(fake_options))
         if fake_options:
             raise ValueError(
                 f"fake options {sorted(fake_options)} are only valid for 'fake://' targets"
             )
+        if scheme in {"uhd", "usrp"}:
+            return self._build_uhd_backend(parsed, config, timeout, stream_timeout)
         if scheme not in {"tcp", "control", "udp"}:
             raise ValueError(f"unsupported RFClient target: {self.target!r}")
         host = parsed.hostname
@@ -423,7 +218,7 @@ class RFClient:
             raise ValueError(f"RFClient target is missing a host: {self.target!r}")
         port = parsed.port
         if scheme == "udp" and port is not None:
-            return _RemoteBackend(
+            return RemoteBackend(
                 host=host,
                 control_port=control_port,
                 data_port=port,
@@ -431,13 +226,52 @@ class RFClient:
                 bind_host=bind_host,
                 stream_timeout=stream_timeout,
             )
-        return _RemoteBackend(
+        return RemoteBackend(
             host=host,
             control_port=port if port is not None else control_port,
             data_port=data_port,
             timeout=timeout,
             bind_host=bind_host,
             stream_timeout=stream_timeout,
+        )
+
+    def _build_uhd_backend(
+        self,
+        parsed: Any,
+        config: RuntimeConfig | None,
+        timeout: Seconds,
+        stream_timeout: Seconds | None,
+    ) -> UHDBackend:
+        """Build the USRP backend from the URI, the query string and the config.
+
+        Precedence matches :class:`~rfstream.config.RuntimeConfig`: explicit URI
+        query parameters, then the configuration file/environment, then the
+        defaults.  The host part of ``uhd://`` is the device address and is folded
+        into the UHD arguments unless ``args=`` is given explicitly.
+
+        Args:
+            parsed: Result of ``urlparse`` on the target.
+            config: Runtime configuration carrying the ``[uhd]`` defaults.
+            timeout: Receive timeout in seconds.
+            stream_timeout: Accepted for interface symmetry with the UDP backend
+                and used as the receive timeout when given.
+
+        Returns:
+            The configured backend.
+        """
+        settings = config or RuntimeConfig.load()
+        query = {key: values[-1] for key, values in parse_qs(parsed.query).items()}
+        args = query.get("args", settings.uhd_args)
+        address = parsed.hostname
+        return UHDBackend(
+            address=address,
+            args=args or "",
+            antenna=query.get("antenna", settings.uhd_antenna),
+            subdev=query.get("subdev", settings.uhd_subdev),
+            clock_rate=(
+                float(query["clock_rate"]) if "clock_rate" in query else settings.uhd_clock_rate
+            ),
+            timeout=stream_timeout if stream_timeout is not None else timeout,
         )
 
     @property

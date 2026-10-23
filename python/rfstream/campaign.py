@@ -50,20 +50,20 @@ from typing import Any, Final
 
 from .catalog import validate_name
 from .client import RFClient, RFClientStateError, RFStatus
-from .hdf5 import (
+from .domain.observations import (
+    DEFAULT_BLOCK_SAMPLES,
+    ObservationMetadata,
+    data_path_for,
+    metadata_path_for,
+    utc_now,
+)
+from .infrastructure.storage.hdf5 import (
     FREQUENCY_DATASET,
     FULLBAND_NAME,
     N_SPECTRA_DATASET,
     POWER_DATASET,
     TIMESTAMP_DATASET,
     require_h5py,
-)
-from .observation import (
-    DEFAULT_BLOCK_SAMPLES,
-    ObservationMetadata,
-    data_path_for,
-    metadata_path_for,
-    utc_now,
 )
 from .processors import GNURadioProcessor
 from .types import GainSetting, Hertz, SampleCount, SampleRate, Seconds

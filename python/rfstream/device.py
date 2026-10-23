@@ -7,14 +7,15 @@ control plane, a state machine and streaming recording.
 
 from __future__ import annotations
 
+import warnings
 from typing import Final
 from urllib.parse import urlparse
 
 from .core import CU8, RFStream
-from .fake import FakeStream
-from .file import FileStream
+from .infrastructure.backends.fake import FakeStream
+from .infrastructure.backends.file import FileStream
+from .infrastructure.backends.udp import UDPStream
 from .types import Hertz, SampleRate
-from .udp import UDPStream
 
 DEFAULT_SAMPLE_RATE: Final[SampleRate] = 2.4e6
 """Default sample rate used when the URI does not carry one."""
@@ -37,7 +38,22 @@ class RFDevice:
     """
 
     def __init__(self, uri: str) -> None:
-        """Initialise the device descriptor."""
+        """Initialise the device descriptor.
+
+        Raises:
+            None: The constructor only records the URI.
+
+        Warns:
+            DeprecationWarning: always, because :class:`~rfstream.client.RFClient`
+                owns backend selection now.
+        """
+        warnings.warn(
+            "RFDevice is superseded by RFClient, which owns backend selection "
+            "('fake://', 'uhd://', or a daemon host); it will be removed in a "
+            "future release",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self.uri = uri
         self.parsed = urlparse(uri)
         self.sample_rate: SampleRate = DEFAULT_SAMPLE_RATE

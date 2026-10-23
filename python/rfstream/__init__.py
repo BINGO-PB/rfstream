@@ -39,18 +39,19 @@ from .config import ConfigError, RuntimeConfig, timestamp_slug, unique_path
 from .control import RFControlClient, RFControlError
 from .core import BUILTIN_PROCESSOR, CU8, Processor, RFStream, StreamBlock
 from .device import RFDevice
-from .fake import FakeStream
-from .fakeserver import FakeServer
-from .file import FileStream
-from .hdf5 import HDF5SpectrumWriter, read_spectra_hdf5
-from .logs import JsonFormatter, configure_logging, get_logger
-from .observation import (
+from .domain.observations import (
     Observation,
     ObservationMetadata,
     ObservationProgress,
-    Recorder,
     utc_now,
 )
+from .fakeserver import FakeServer
+from .infrastructure.backends.fake import FakeStream
+from .infrastructure.backends.file import FileStream
+from .infrastructure.backends.udp import UDPStream
+from .infrastructure.storage.hdf5 import HDF5SpectrumWriter, read_spectra_hdf5
+from .infrastructure.storage.recorder import Recorder
+from .logs import JsonFormatter, configure_logging, get_logger
 from .processors import FlowResult, GNURadioProcessor, load_flow
 from .protocol import HEADER_SIZE, PacketHeader
 from .recovery import (
@@ -61,7 +62,6 @@ from .recovery import (
     inspect_session,
     retry,
 )
-from .udp import UDPStream
 from .xarray import XArrayReader
 
 __all__ = [

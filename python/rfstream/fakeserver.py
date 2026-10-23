@@ -19,7 +19,7 @@ from typing import Any, Final
 from ._version import __version__
 from .control import DEFAULT_CONTROL_PORT
 from .core import CU8
-from .fake import (
+from .infrastructure.backends.fake import (
     DEFAULT_CENTER_FREQUENCY,
     DEFAULT_SAMPLE_RATE,
     DEFAULT_SIGNAL_FREQUENCY,
