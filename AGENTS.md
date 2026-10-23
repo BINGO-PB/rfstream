@@ -100,7 +100,9 @@ Todas as implementações devem respeitar rigorosamente as exigências registrad
 
 ## 6. Estado da integração do serviço (20/10/2026)
 
-* Branch de trabalho: `codex/frontend-integration`; manter as alterações fora da `main`.
+* Branch de trabalho: `codex/frontend-integration`, **já mergeado** em `main` pelo
+  PR #1 (23/10/2026). O código do serviço está na `main`; trabalho novo sai de
+  `origin/main` (ver §7).
 * `python/rfstream/service.py` exporta `ObservationService`, `ObservationSettings` e `ObservationEvent`.
 * Um worker possui o `RFClient`; comandos entram por fila limitada e retornam `Future`. Eventos e snapshots `xarray` são consumidos pela UI em sua própria thread, sem espera bloqueante nos callbacks.
 * Pipeline ao vivo: `read()` curto -> `cu8_to_complex` -> `IQIntegrator` -> `spectrogram_dataset`. Não usar `observe()` para o monitor contínuo: ele mantém o lock durante a observação inteira.
@@ -108,3 +110,30 @@ Todas as implementações devem respeitar rigorosamente as exigências registrad
 * Lacunas reiniciam a integração incompleta; blocos com perda interna são descartados. Falhas operacionais desconectam e exigem nova configuração. Clientes injetados precisam de leituras e operações de controle com tempo limitado.
 * Validado com `RFClient.fake()` a 2,4 MS/s, FFT 4096 e linha sintética HI, além de TCP/UDP local simulado. Hardware e GNU Radio real ainda não validados nesta máquina.
 * Interface Panel, `settings.toml`, gravação pelo serviço e integração do catálogo HDF5 continuam pendentes. O serviço não importa bibliotecas de UI. Contrato e exemplo em `docs/ARCHITECTURE.md`; testes em `tests/test_service.py`.
+
+## 7. Fluxo de Git: o remoto é a base (23/10/2026)
+
+A `main` do GitHub é a **única** base de trabalho. O repositório local nunca é
+fonte de verdade por si só.
+
+```bash
+git fetch --prune                 # fetch.prune já está ligado no repo
+git status -sb                    # tem de mostrar ## main...origin/main
+git merge --ff-only origin/main   # pull.ff=only recusa merge silencioso
+```
+
+Regras:
+
+* Antes de começar qualquer tarefa, alinhar com `origin/main`. Se houver commits
+  locais e o remoto avançou, **rebase** sobre `origin/main`, nunca merge
+  automático (por isso `pull.ff = only`).
+* Trabalho novo sai de um branch a partir de `origin/main` e volta por PR; o
+  merge é feito no GitHub.
+* Force-push só em reescrita de histórico e **sempre** com bundle prévio:
+  `git bundle create <arquivo> --all` (o `.git` encolher só depois de
+  `git reflog expire --expire=now --all && git gc --prune=now`).
+* `git fetch --all` de um branch antigo traz de volta blobs grandes que já
+  tinham saído: conferir `git count-objects -vH` depois de qualquer fetch de
+  branch alheio.
+* Backup da história anterior à limpeza de 23/10/2026:
+  `/share/lbarosi/backups/rfstream-pre-rewrite-20261023.bundle` (103 MB).
