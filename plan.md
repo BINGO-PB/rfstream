@@ -112,11 +112,27 @@ para que `temperature` seja fluxo absoluto.
   → `rfstream.usb`: descoberta por VID/PID em sysfs e reset unbind/bind;
     `python -m rfstream.usb --reset --escalate` (ou `make usb-reset ARGS=...`).
     O systemd já reinicia o daemon (`Restart=on-failure`, sem start limit).
-- Vamos preparar também um novo backend, também baseado em SDR, um USRP ettus,
+- [x] Vamos preparar também um novo backend, também baseado em SDR, um USRP ettus,
 controlado via biblioteca pyuhd, com conexão ethernet. Seu controlador deve ser
 capaz de detectá-lo e configurá-lo, usando parametros de config e entregando o
 consumo dos dados para o streamer. A utilização dos dois backends deve ser
 identica, apenas com dispositivos e endereçamentos diferentes. Em um caso, o
 controlador deve conectar em um raspberry, no outro caso não é necessária esta
-etapa porque o dispositivo estará na mesma LAN. 
+etapa porque o dispositivo estará na mesma LAN.
+  → `rfstream.infrastructure.backends.uhd`: `UHDStream` (pyuhd carregado sob
+demanda, `complex64` → CU8) e `UHDBackend`; `RFClient("uhd://addr")` usa o mesmo
+`configure/start/observe` do caminho RTL-SDR — a diferença é só o backend, porque
+não há daemon quando o USRP já está na LAN. Parâmetros `[uhd]` no `RuntimeConfig`
+(`args`, `antenna`, `subdev`, `clock_rate`), sobrescrevíveis por query string.
+Testado com USRP falso; **falta validar em hardware**.
+
+## Arquitetura (2026-10-23)
+
+- [x] Domínio abstrato com backends implementados por infraestrutura (hexagonal
+  fino, sem DDD completo): `rfstream.domain` (contrato `Backend`, modelo de
+  observação, política de sessão, erros, defaults) ← `rfstream.infrastructure`
+  (`backends/{fake,file,udp,remote,uhd}`, `storage/{recorder,hdf5}`) ← casos de
+  uso (`client`, `catalog`, `campaign`, `recovery`). `client.py` 1100 → 799
+  linhas. Regra verificada por `tests/test_architecture.py`; os módulos antigos
+  continuam como shims de compatibilidade.
 
