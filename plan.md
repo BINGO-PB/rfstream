@@ -78,3 +78,18 @@ para que `temperature` seja fluxo absoluto.
   → visualização: `unit="MHz"` em `hv_waterfall`/`hv_spectrum`/`hv_baseline`,
     `hv_frequency_marks(hi=..., band=...)` (linha `maroon` na frequência de
     repouso e banda sombreada) e `hv_bandpass` (espectro + resposta + picos + corte).
+
+## New features
+- Limpar repositório, preparando para deploy no github
+- mover dados e notebooks não estruturais para pasta _ARCHIVE
+- Analise de qualidade de código
+- Garantir documentação e anotação de tipos compativel com tipos primitivos
+- DOcumentar: README.md, docs/ com padrão de documentação correspondente a Installation, QuickStart, HowTos, API, Coding Structure
+- Garantir integração com versão atual de BINGOSDHDF (UTILIZAR A VERSÃO EM DISCO EM 150.165.37.54:/share/lbarosi/SDHDF/ SE O REPOSITÓRIO AINDA NÃO TIVER ATUALIZADO PARA UM COMMIT DE HOJE.)
+- Configurar logger struturado
+- Configurar telemetria
+- Garantir mecanismo de crash recovery de uma sessão, e restart automatico se configurado
+- Garantir boa prática para carregar configurações de caminho customizado, salvar em pasta customizada e nomes de arquivos carregando timestamps, além de práticas seguras para evitar obliteração de dados.
+- É bastante comum que o RTLSDR perca a conexão com o dispositivo controlador, sendo necessário reiniciar a porta USB, este mecanismo será necessário na etapa de crash recovery.
+- Vamos preparar também um novo backend, também baseado em SDR, um USRP ettus, controlado via biblioteca pyuhd, com conexão ethernet. Seu controlador deve ser capaz de detectá-lo e configurá-lo, usando parametros de config e entregando o consumo dos dados para o streamer. A utilização dos dois backends deve ser identica, apenas com dispositivos e endereçamentos diferentes. Em um caso, o controlador deve conectar em um raspberry, no outro caso não é necessária esta etapa porque o dispositivo estará na mesma LAN. 
+

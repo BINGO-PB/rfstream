@@ -67,6 +67,11 @@ def parse_args(argv=None):
     parser.add_argument("--flow", type=Path, default=DEFAULT_FLOW)
     parser.add_argument("--overwrite", action="store_true", help="replace the output file")
     parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="start without the interactive confirmation prompt",
+    )
+    parser.add_argument(
         "--line-frequency",
         type=float,
         default=HI_REST_FREQUENCY,
@@ -148,6 +153,24 @@ def main(argv=None) -> int:
         if args.center_frequency is not None
         else args.line_frequency - args.line_offset
     )
+    if not args.yes:
+        print(
+            "\nConfirme a captura:\n"
+            f"  appliance: {args.host}\n"
+            f"  duração: {args.duration:.0f} s\n"
+            f"  ganho: {args.gain} dB\n"
+            f"  saída: {args.output}\n"
+            "  Confirme que a carga cold/terminação de 50 ohms está conectada."
+        )
+        try:
+            confirmation = input("Digite SIM para iniciar (ou pressione Enter para cancelar): ")
+        except (EOFError, KeyboardInterrupt):
+            print("\nCaptura cancelada.")
+            return 0
+        if confirmation.strip().lower() not in {"sim", "s", "yes", "y"}:
+            print("Captura cancelada.")
+            return 0
+
     status = radio.configure(
         center_frequency=center,
         sample_rate=args.sample_rate,

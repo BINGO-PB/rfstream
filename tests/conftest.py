@@ -10,6 +10,25 @@ from rfstream.client import RFClient
 from rfstream.fakeserver import FakeServer, reserve_udp_port
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _offline_iers() -> None:
+    """Keep the astropy IERS table usable on a host without network access.
+
+    The LSRK tests ask astropy for Earth rotation data.  With no network the
+    ``IERS_Auto`` table cannot be refreshed, so every ephemeris look-up raises
+    ``ValueError: interpolating from IERS_Auto using predictive values that are
+    more than 30.0 days old``.  Tests only need *some* consistent rotation model,
+    not the latest one: the bundled table plus ``auto_max_age = None`` gives a
+    deterministic answer.  The library itself never touches this configuration.
+    """
+    try:
+        from astropy.utils import iers
+    except ImportError:  # astropy is an optional extra
+        return
+    iers.conf.auto_download = False
+    iers.conf.auto_max_age = None
+
+
 @pytest.fixture
 def fake_server() -> Iterator[FakeServer]:
     """Run a loopback fake daemon on ephemeral ports."""
