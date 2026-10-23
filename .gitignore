@@ -17,5 +17,8 @@ observations/
 .myst/
 node_modules/
 
-# Local backups
-.galactic_hi.real-outputs.bak.ipynb.bak
+# Archived material (superseded notebooks, scratch copies, rich outputs and the
+# BINGO-PB portfolio pages).  Kept on disk, deliberately out of version control so
+# the repository stays small enough for GitHub.  The manifest is tracked.
+_ARCHIVE/*
+!_ARCHIVE/README.md
