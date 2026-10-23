@@ -10,7 +10,7 @@ MYST ?= npx -y mystmd@1.3.0
 GR_PY ?= $(shell [ -x /opt/miniforge3/envs/gnuradio310/bin/python ] \
 	&& echo /opt/miniforge3/envs/gnuradio310/bin/python || echo python3)
 
-.PHONY: help install test test-fast lint format typecheck coverage check gr-info flow-check flow-live flow-channel-map campaign docs docs-serve daemon daemon-install clean
+.PHONY: help install test test-fast lint format typecheck coverage check gr-info flow-check flow-live flow-channel-map campaign usb-reset docs docs-serve daemon daemon-install clean
 
 help:
 	@echo "rfstream development targets"
@@ -27,6 +27,7 @@ help:
 	@echo "  flow-live         acquire from the appliance and run the flow on it"
 	@echo "  flow-channel-map  verify the channelizer output ordering"
 	@echo "  campaign          warm-up, hot/cold loads and sky, chain by chain"
+	@echo "  usb-reset         list the RTL-SDRs, or reset the port (ARGS=--reset)"
 	@echo "  docs       build the MyST site into _build/site"
 	@echo "  docs-serve serve the MyST docs locally"
 	@echo "  daemon     build the RTL-SDR daemon on the acquisition host"
@@ -79,6 +80,12 @@ flow-channel-map:
 # Needs rfstreamd running and a streaming client; add --dry-run to see the plan.
 campaign:
 	PYTHONPATH=python $(GR_PY) examples/calibration_campaign.py $(CAMPAIGN_ARGS)
+
+# Reset the RTL-SDR port when the dongle falls off the bus (see docs/HARDWARE.md).
+# `make usb-reset` only lists the devices; `make usb-reset ARGS="--reset --escalate"`
+# applies the unbind/bind cycle.
+usb-reset:
+	PYTHONPATH=python $(PY) -m rfstream.usb $(ARGS)
 
 docs:
 	$(MYST) build --site

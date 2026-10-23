@@ -119,6 +119,38 @@ machine-readable shape:
  "message": "observation finished", "observation_id": "hi_001", "samples": 5760000}
 ```
 
+## Surviving a crash
+
+A four-hour acquisition is an hour you would rather not repeat, so a session can
+be journalled and a failure can be resumed instead of restarted:
+
+```python
+from rfstream import RestartPolicy, SessionJournal, inspect_session
+
+journal = SessionJournal.create("hi_scan", Path("observations/sessions"), output=target)
+observation = radio.observe(
+    duration=14400,
+    output=target,
+    journal=journal,
+    restart=RestartPolicy(attempts=3, delay=2.0, backoff=2.0),
+)
+```
+
+* the journal is written **atomically** before the first sample and updated as
+  the recording advances, so a `kill -9` still leaves an accurate record;
+* each retry restarts the stream and reopens the payload with
+  `Recorder(..., resume=True)`: the run **continues** from the bytes already on
+  disk instead of truncating them. The payload is authoritative — the sidecar is
+  only flushed every 16 MiB, so it is allowed to lag behind it;
+* `inspect_session(path)` returns the verdict for a session left behind:
+  `complete`, `resume`, `restart`, or `conflict` when the sidecar claims more
+  samples than the file holds (a truncated or replaced payload — then nothing is
+  touched automatically).
+
+If the failure was an RTL-SDR that fell off the USB bus, restarting the process
+is not enough; the port has to be reset. See
+[Hardware §5](HARDWARE.md#when-restarting-the-daemon-is-not-enough).
+
 The single rule that keeps this maintainable:
 
 > HoloViews does not know RFStream, RFStream does not know HoloViews; they meet

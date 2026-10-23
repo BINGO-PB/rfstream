@@ -496,6 +496,7 @@ class Recorder:
         start: datetime | None = None,
         metadata: Mapping[str, Any] | None = None,
         overwrite: bool = False,
+        resume: bool = False,
         flush_interval_samples: SampleCount = _METADATA_FLUSH_SAMPLES,
     ) -> None:
         """Open a recorder.
@@ -511,16 +512,53 @@ class Recorder:
             start: UTC timestamp of the first sample; defaults to now.
             metadata: Extra, source-specific annotations.
             overwrite: Allow replacing an existing observation.
+            resume: Continue an interrupted recording instead of refusing it:
+                the payload is opened for append and the counts, start time and
+                extra metadata come from the existing sidecar.  This is what
+                makes a crash recoverable without losing the samples already on
+                disk.
             flush_interval_samples: Rewrite the sidecar after this many samples.
 
         Raises:
-            FileExistsError: If the destination exists and ``overwrite`` is
-                false.
+            FileExistsError: If the destination exists and neither ``overwrite``
+                nor ``resume`` is set.
+            FileNotFoundError: If ``resume`` is set and the recording is missing
+                either the payload or the sidecar.
+            ValueError: If ``overwrite`` and ``resume`` are both set.
         """
         self.data_path = data_path_for(path)
         self.metadata_path = metadata_path_for(path)
         self.flush_interval_samples = int(flush_interval_samples)
-        if not overwrite and (self.data_path.exists() or self.metadata_path.exists()):
+        if overwrite and resume:
+            raise ValueError("overwrite and resume are mutually exclusive")
+        exists = self.data_path.exists() or self.metadata_path.exists()
+        if resume:
+            if not (self.data_path.is_file() and self.metadata_path.is_file()):
+                raise FileNotFoundError(f"cannot resume, recording is incomplete: {self.data_path}")
+            self._metadata = ObservationMetadata.from_path(path)
+            # The payload is the truth: the sidecar is rewritten only every
+            # `flush_interval_samples`, so after a crash it may lag behind.
+            written = self.data_path.stat().st_size
+            samples_on_disk = written // CU8_SAMPLE_BYTES
+            self._metadata = replace(
+                self._metadata,
+                stop=None,
+                sample_count=samples_on_disk,
+                data_bytes=written - (written % CU8_SAMPLE_BYTES),
+                data_file=self.data_path.name,
+                extra={**dict(self._metadata.extra), **dict(metadata or {})},
+            )
+            self.data_path.parent.mkdir(parents=True, exist_ok=True)
+            self._handle = self.data_path.open("ab")
+            self._closed = False
+            self._samples_since_flush = 0
+            logger.info(
+                "observation resumed",
+                extra={"path": str(self.data_path), "samples": self._metadata.sample_count},
+            )
+            self._flush_sidecar()
+            return
+        if not overwrite and exists:
             raise FileExistsError(f"observation already exists: {self.data_path}")
         self.data_path.parent.mkdir(parents=True, exist_ok=True)
 

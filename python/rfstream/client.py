@@ -19,6 +19,7 @@ flow short without hiding the transition.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -43,6 +44,7 @@ from .observation import (
     Recorder,
     utc_now,
 )
+from .recovery import RestartPolicy, SessionJournal
 from .types import (
     GainSetting,
     Hertz,
@@ -654,6 +656,8 @@ class RFClient:
         block_samples: SampleCount = DEFAULT_BLOCK_SAMPLES,
         metadata: Mapping[str, Any] | None = None,
         overwrite: bool = False,
+        journal: SessionJournal | None = None,
+        restart: RestartPolicy | None = None,
         progress: Callable[[Any], Any] | None = None,
     ) -> Any:
         """Record a streaming observation, named and/or processed.
@@ -684,6 +688,15 @@ class RFClient:
             block_samples: Nominal number of samples read per iteration.
             metadata: Extra annotations stored in the sidecar.
             overwrite: Allow replacing an existing observation file.
+            journal: Session journal updated as the acquisition progresses; a
+                crash then leaves a record of what was being attempted, and the
+                partial payload can be resumed with
+                :func:`rfstream.recovery.inspect_session`.
+            restart: Retry policy applied to failures *inside* the recording
+                loop (a USB dropout, a lost daemon).  Each retry restarts the
+                stream and reopens the payload with ``resume=True``, so the
+                samples already on disk are kept and the run continues instead
+                of starting over.  ``None`` (the default) never retries.
             progress: Optional callback invoked after every written block; its
                 report type is defined by the processor.
 
@@ -779,30 +792,78 @@ class RFClient:
                 )
 
             received: SampleCount = 0
-            try:
-                while received < target_samples:
-                    request = int(min(block_samples, target_samples - received))
-                    block = self.read(request)
-                    received += block.nsamples
-                    if recorder is not None:
-                        recorder.write(block)
-                    else:
-                        collected.append(block.samples)
-                    if progress is not None:
-                        elapsed = (utc_now() - started).total_seconds()
-                        progress(
-                            ObservationProgress(
-                                samples=received,
-                                target_samples=target_samples,
-                                elapsed=elapsed,
-                                fraction=min(1.0, received / target_samples),
+            attempts = 1
+            waits = iter((restart or RestartPolicy(attempts=1)).delays())
+            while True:
+                try:
+                    while received < target_samples:
+                        request = int(min(block_samples, target_samples - received))
+                        block = self.read(request)
+                        received += block.nsamples
+                        if recorder is not None:
+                            recorder.write(block)
+                        else:
+                            collected.append(block.samples)
+                        if journal is not None:
+                            journal.advance(received)
+                        if progress is not None:
+                            elapsed = (utc_now() - started).total_seconds()
+                            progress(
+                                ObservationProgress(
+                                    samples=received,
+                                    target_samples=target_samples,
+                                    elapsed=elapsed,
+                                    fraction=min(1.0, received / target_samples),
+                                )
                             )
+                    break
+                except BaseException as error:
+                    if recorder is not None:
+                        recorder.close()
+                    policy = restart
+                    if policy is None or not policy.should_retry(attempts):
+                        if journal is not None:
+                            journal.fail(error)
+                        raise
+                    pause = next(waits, 0.0)
+                    logger.warning(
+                        "acquisition interrupted, retrying",
+                        extra={
+                            "observation_id": observation_id,
+                            "attempt": attempts,
+                            "samples": received,
+                            "error": str(error),
+                        },
+                    )
+                    if pause:
+                        time.sleep(pause)
+                    self._backend.stop()
+                    self._backend.start()
+                    status = self._status_from(self._backend.fields())
+                    if recorder is not None and output is not None:
+                        # Continue the same payload: `resume=True` appends and
+                        # takes the sample count from the bytes already on disk.
+                        recorder = Recorder(
+                            output,
+                            source=status.source,
+                            sample_rate=status.sample_rate,
+                            center_frequency=status.center_frequency,
+                            gain=status.gain,
+                            protocol_version=status.protocol_version,
+                            start=started,
+                            metadata=extra,
+                            resume=True,
                         )
-            except BaseException:
-                if recorder is not None:
-                    recorder.close()
-                raise
+                        received = recorder.metadata.sample_count
+                    else:
+                        collected.clear()
+                        received = 0
+                    attempts += 1
+                    if journal is not None:
+                        journal.retry(error=error)
 
+            if journal is not None:
+                journal.finish(samples=received)
             if recorder is not None:
                 observation = recorder.close(stop=utc_now())
                 if catalog is not None and name is not None:

@@ -209,6 +209,41 @@ a single event at boot and none under load. Only a full power cycle clears it.
 | `0x10000` | under-voltage has occurred |
 | `0x40000` | throttling has occurred |
 
+### When restarting the daemon is not enough
+
+Systemd restarts `rfstreamd` on any non-zero exit (`Restart=on-failure`, with
+`StartLimitIntervalSec=0` so a flapping dongle never pushes the unit into
+`failed`). That handles the *process*. It does not handle the *port*: after an
+over-current trip the device is still bound to a driver that cannot talk to it,
+and `rtlsdr_open` keeps failing until the USB port itself is reset:
+
+```
+echo -n 1-1.4 | sudo tee /sys/bus/usb/drivers/usb/unbind
+sleep 2
+echo -n 1-1.4 | sudo tee /sys/bus/usb/drivers/usb/bind
+```
+
+Do that from the client rather than by hand — the port name moves when the Pi is
+re-cabled, so the helper looks the dongle up by vendor/product id:
+
+```bash
+python -m rfstream.usb                 # list what is plugged in
+python -m rfstream.usb --reset --dry-run
+python -m rfstream.usb --reset --escalate
+```
+
+`--escalate` falls back to `sudo -n` (passwordless on `uirapuru`), and the reset
+refuses to touch anything it cannot identify: a device is matched by
+`idVendor`/`idProduct` (`0bda:2832`, `0bda:2838`), never by bus number.
+
+A practical recovery sequence after a dropout:
+
+1. `python -m rfstream.usb --reset --escalate`;
+2. `systemctl status rfstreamd` (it should already be `active` again);
+3. `python examples/rtl_sdr_validation.py --host 192.168.10.2` — if this passes,
+   the hardware is back and the interruption was a power event, not a software
+   bug.
+
 ## 6. Calibration campaign: warm-up, hot, cold, sky
 
 The staged script above validates the stack. The *calibration campaign* is the

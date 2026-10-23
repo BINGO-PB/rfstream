@@ -80,16 +80,43 @@ para que `temperature` seja fluxo absoluto.
     repouso e banda sombreada) e `hv_bandpass` (espectro + resposta + picos + corte).
 
 ## New features
-- Limpar repositório, preparando para deploy no github
-- mover dados e notebooks não estruturais para pasta _ARCHIVE
-- Analise de qualidade de código
+- [x] Limpar repositório, preparando para deploy no github
+  → árvore versionada 136 MB → 2,4 MB; histórico ainda carrega os blobs grandes.
+- [x] mover dados e notebooks não estruturais para pasta _ARCHIVE
+  → `_ARCHIVE/` (gitignored, só o `README.md` versionado) com a duplicata do
+    notebook uirapuru, os `Untitled-*`, o notebook com as saídas completas, os
+    backups e as páginas do portfólio BINGO-PB.
+- [x] Analise de qualidade de código
+  → `make typecheck` (mypy, 10 erros corrigidos) e `make coverage` (92 % → 94 %);
+    `make check` = lint + typecheck + test.
 - Garantir documentação e anotação de tipos compativel com tipos primitivos
+  → mypy limpo em 37 arquivos com `python_version = "3.10"`; falta a revisão de
+    documentação (item abaixo).
 - DOcumentar: README.md, docs/ com padrão de documentação correspondente a Installation, QuickStart, HowTos, API, Coding Structure
 - Garantir integração com versão atual de BINGOSDHDF (UTILIZAR A VERSÃO EM DISCO EM 150.165.37.54:/share/lbarosi/SDHDF/ SE O REPOSITÓRIO AINDA NÃO TIVER ATUALIZADO PARA UM COMMIT DE HOJE.)
-- Configurar logger struturado
+- [x] Configurar logger struturado
+  → `rfstream.logs`: `configure_logging(level, fmt="json")`, `JsonFormatter`
+    (um objeto por linha), campos por `extra`; log em `RFClient`, `Recorder`,
+    catálogo e escritor HDF5.
 - Configurar telemetria
-- Garantir mecanismo de crash recovery de uma sessão, e restart automatico se configurado
-- Garantir boa prática para carregar configurações de caminho customizado, salvar em pasta customizada e nomes de arquivos carregando timestamps, além de práticas seguras para evitar obliteração de dados.
-- É bastante comum que o RTLSDR perca a conexão com o dispositivo controlador, sendo necessário reiniciar a porta USB, este mecanismo será necessário na etapa de crash recovery.
-- Vamos preparar também um novo backend, também baseado em SDR, um USRP ettus, controlado via biblioteca pyuhd, com conexão ethernet. Seu controlador deve ser capaz de detectá-lo e configurá-lo, usando parametros de config e entregando o consumo dos dados para o streamer. A utilização dos dois backends deve ser identica, apenas com dispositivos e endereçamentos diferentes. Em um caso, o controlador deve conectar em um raspberry, no outro caso não é necessária esta etapa porque o dispositivo estará na mesma LAN. 
+- [x] Garantir mecanismo de crash recovery de uma sessão, e restart automatico se configurado
+  → `rfstream.recovery`: `SessionJournal` (atômico), `RestartPolicy`/`retry`,
+    `inspect_session` (complete/resume/restart/conflict); `Recorder(resume=True)`
+    e `RFClient.observe(journal=, restart=)` continuam a MESMA gravação em vez
+    de truncar.
+- [x] Garantir boa prática para carregar configurações de caminho customizado, salvar em pasta customizada e nomes de arquivos carregando timestamps, além de práticas seguras para evitar obliteração de dados.
+  → `rfstream.config.RuntimeConfig` (arquivo TOML/JSON + env + defaults),
+    `destination()` com timestamp UTC e sufixo `-N` para nunca reaproveitar
+    caminho; `HDF5SpectrumWriter(overwrite=...)` agora é opt-in.
+- [x] É bastante comum que o RTLSDR perca a conexão com o dispositivo controlador, sendo necessário reiniciar a porta USB, este mecanismo será necessário na etapa de crash recovery.
+  → `rfstream.usb`: descoberta por VID/PID em sysfs e reset unbind/bind;
+    `python -m rfstream.usb --reset --escalate` (ou `make usb-reset ARGS=...`).
+    O systemd já reinicia o daemon (`Restart=on-failure`, sem start limit).
+- Vamos preparar também um novo backend, também baseado em SDR, um USRP ettus,
+controlado via biblioteca pyuhd, com conexão ethernet. Seu controlador deve ser
+capaz de detectá-lo e configurá-lo, usando parametros de config e entregando o
+consumo dos dados para o streamer. A utilização dos dois backends deve ser
+identica, apenas com dispositivos e endereçamentos diferentes. Em um caso, o
+controlador deve conectar em um raspberry, no outro caso não é necessária esta
+etapa porque o dispositivo estará na mesma LAN. 
 

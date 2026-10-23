@@ -53,6 +53,14 @@ from .observation import (
 )
 from .processors import FlowResult, GNURadioProcessor, load_flow
 from .protocol import HEADER_SIZE, PacketHeader
+from .recovery import (
+    RecoveryError,
+    RestartPolicy,
+    SessionInspection,
+    SessionJournal,
+    inspect_session,
+    retry,
+)
 from .udp import UDPStream
 from .xarray import XArrayReader
 
@@ -91,7 +99,11 @@ __all__ = [
     "RFStatus",
     "RFStream",
     "Recorder",
+    "RecoveryError",
+    "RestartPolicy",
     "RuntimeConfig",
+    "SessionInspection",
+    "SessionJournal",
     "StageProgress",
     "StageResult",
     "StreamBlock",
@@ -104,8 +116,10 @@ __all__ = [
     "default_stages",
     "get_logger",
     "inspect_product",
+    "inspect_session",
     "load_flow",
     "read_spectra_hdf5",
+    "retry",
     "timestamp_slug",
     "unique_path",
     "utc_now",
