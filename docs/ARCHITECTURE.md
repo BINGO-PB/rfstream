@@ -109,7 +109,7 @@ layers.  The direction is one-way and checked by `tests/test_architecture.py`:
 |---|---|---|
 | `rfstream.domain` | `backends` (Protocol), `observations` (model), `session` (retry policy), `errors`, `defaults` | numpy |
 | `rfstream.infrastructure` | `backends.{fake,file,udp,remote,uhd}` (sources + client adapters), `storage.{hdf5,recorder}` | domain, numpy, h5py |
-| Application | `client`, `catalog`, `campaign`, `recovery`, `fakeserver`, `control`, `device` (deprecated) | domain, infrastructure |
+| Application | `client`, `catalog`, `campaign`, `recovery`, `service`, `fakeserver`, `control`, `device` (deprecated) | domain, infrastructure |
 | Domain core | `core` (`RFStream`, `StreamBlock`, `Processor`), `types`, `protocol` | numpy |
 | Science | `rfstream.analysis.*` (numpy cores in `baseline`, `bandpass`, `rfi`; xarray contracts in `schema`), `rfstream.astronomy.*` | core, types |
 | Flow | `rfstream.processors.gnuradio`, `python/gnuflow/` (external GNU Radio flow) | domain |
@@ -149,6 +149,7 @@ mindmap
       catalog.py
       campaign.py
       recovery.py
+      service.py
       fakeserver.py
       control.py
       device.py
@@ -179,6 +180,55 @@ mindmap
     Tests
       tests
 ```
+
+## Background observation service
+
+`ObservationService` is the application boundary for a future Panel dashboard.
+One worker creates and owns an `RFClient`; the UI never calls that client.
+Commands (`connect`, `configure`, `start`, `stop`, `disconnect`) enter a bounded
+FIFO queue and immediately return a `Future`. A full command queue raises
+`queue.Full`; command errors are carried by the future and by an error event.
+Do not wait on these futures or update UI widgets from future callbacks in the
+Panel event loop: poll for completion on the UI thread.
+
+The worker reads short CU8 blocks, converts them to complex IQ and feeds the
+existing `IQIntegrator`. It publishes `power(time, frequency)` xarray snapshots
+with `sample`, UTC `timestamp` and `n_spectra`, plus settings, session and loss
+counters. The default history is 300 rows. The spectrum queue holds two
+snapshots, and publication is capped at a configurable 1–10 Hz (5 Hz by default).
+Old events and snapshots are dropped when their queues fill; futures provide
+reliable command acknowledgements. These queues serve live display, not archival
+recording. No raw IQ is exposed to the UI.
+
+Sample-index gaps reset the unfinished integration. A block reporting lost
+packets is discarded, since its internal gap location is unknown. Backwards
+indices or changed frequency/sample rate stop the run with an error. Only
+completed integrations are published; stopping discards a partial row.
+
+The in-process fake is paced by sample duration. Remote clients read one UDP
+datagram at a time with a 0.1 s stream timeout and a 0.5 s control timeout, so
+silence or slowly arriving packets cannot hold a large read indefinitely. A
+read failure disconnects and emits an error; configure again before restarting.
+An injected `client_factory` must also provide bounded reads/control operations.
+`close()` requests worker shutdown, releases the client and fails queued
+commands; it raises `TimeoutError` if the worker cannot finish within its timeout.
+
+Standalone usage (no Panel or GNU Radio required):
+
+```python
+from rfstream import ObservationService, ObservationSettings
+
+with ObservationService("fake://") as service:
+    service.configure(ObservationSettings(integration=0.1)).result(timeout=2)
+    service.start().result(timeout=2)
+    waterfall = service.spectra.get(timeout=3)
+    spectrum = waterfall.power.mean("time")
+    service.stop().result(timeout=2)
+```
+
+Install the `xarray` extra to start a live observation. Base package imports
+remain available without xarray. The service currently does not persist
+`settings.toml`, record observations, run a calibration wizard or build a UI.
 
 ## The flow/processor seam
 
