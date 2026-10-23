@@ -677,7 +677,7 @@ def _as_spectrum(obj: ReferenceLike) -> tuple[NDArray[np.float64], NDArray[np.fl
         if not candidates:
             raise ValueError(
                 f"reference dataset has no {POWER_VAR!r} or {RAW_POWER_VAR!r} variable; "
-                f"found {sorted(obj.data_vars)}"
+                f"found {sorted(map(str, obj.data_vars))}"
             )
         data = obj[candidates[0]]
         return _array_and_frequency(data)
@@ -730,7 +730,7 @@ def _extract(
         if not candidates:
             raise ValueError(
                 f"dataset has no {POWER_VAR!r} or {RAW_POWER_VAR!r} variable; "
-                f"found {sorted(spectrum.data_vars)}"
+                f"found {sorted(map(str, spectrum.data_vars))}"
             )
         data = spectrum[candidates[0]]
         attrs: Mapping[str, Any] = spectrum.attrs

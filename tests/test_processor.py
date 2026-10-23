@@ -89,6 +89,12 @@ def test_custom_processor_rejects_disk_output(radio: RFClient, tmp_path: object)
         radio.observe(max_samples=2048, output=tmp_path, processor=CapturingProcessor())
 
 
+def test_an_unknown_processor_name_is_rejected(radio: RFClient) -> None:
+    """A misspelt string must fail loudly instead of raising ``AttributeError``."""
+    with pytest.raises(ValueError, match="unknown processor 'builtin'"):
+        radio.observe(max_samples=2048, processor="builtin")
+
+
 def test_observe_with_spectrometer_processor(radio: RFClient) -> None:
     pytest.importorskip("xarray")
     from rfstream.analysis import Spectrometer

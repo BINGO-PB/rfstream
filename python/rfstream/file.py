@@ -33,6 +33,8 @@ class FileStream(RFStream):
         """Load the sidecar metadata and prepare replay."""
         self.path = data_path_for(path)
         self.metadata: ObservationMetadata = ObservationMetadata.from_path(path)
+        if not self.path.is_file():
+            raise FileNotFoundError(f"replay payload not found: {self.path}")
         if self.metadata.sample_format.upper() != CU8:
             raise ValueError(
                 f"v1 FileStream supports CU8 only, got {self.metadata.sample_format!r}"

@@ -33,7 +33,7 @@ SOLAR_LSRK_SPEED: Final[KilometresPerSecond] = 11.1
 SOLAR_APEX_GALACTIC: Final[tuple[float, float]] = (140.75, -5.6)
 """Galactic longitude and latitude of the solar apex, in degrees."""
 
-LSRK_FRAME_NAME: Final[str] = "lsrk"
+LSRK_FRAME_NAME: Final = "lsrk"
 """Identifier of the kinematic LSR frame used for corrections."""
 
 VelocityConvention: TypeAlias = Literal["radio", "optical", "relativistic"]
@@ -170,7 +170,9 @@ class HISpectrum:
         for name in ("power_corrected", "power", "power_raw"):
             if name in self.dataset:
                 return self.dataset[name]
-        raise ValueError(f"dataset has no power variable; found {sorted(self.dataset.data_vars)}")
+        raise ValueError(
+            f"dataset has no power variable; found {sorted(map(str, self.dataset.data_vars))}"
+        )
 
     def to_velocity(self, *, convention: VelocityConvention | None = None) -> HISpectrum:
         """Attach a radial velocity coordinate.

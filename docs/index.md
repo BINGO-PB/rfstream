@@ -85,11 +85,18 @@ The single rule that keeps this maintainable:
 
 ```bash
 make test        # pytest, including the end-to-end pipeline and the fake daemon
+make coverage    # the same suite with a per-module coverage report (94 % today)
 make lint        # ruff check
 make format      # ruff format
+make typecheck   # mypy over python/rfstream (clean; keep it that way)
+make check       # lint + typecheck + test
 make flow-check  # headless GNU Radio flow + processor (needs gnuradio, h5py)
 make docs        # myst lint + build
 ```
+
+The type check runs with `ignore_missing_imports`: the optional extras (xarray,
+h5py, HoloViews, astropy) ship without usable stubs, so their imports are not
+part of the contract. Everything the package itself defines is checked.
 
 ## Deliberate non-goals for v1.0
 

@@ -5,8 +5,14 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
 .ipynb_checkpoints/
 notebooks/.outputs_backup/
+
+# Coverage reports
+.coverage
+.coverage.*
+htmlcov/
 
 # Build artefacts
 _build/

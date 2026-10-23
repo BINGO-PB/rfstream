@@ -714,7 +714,12 @@ class RFClient:
                 **dict(metadata or {}),
             }
 
-            if processor is not None and processor != BUILTIN_PROCESSOR:
+            if isinstance(processor, str) and processor != BUILTIN_PROCESSOR:
+                raise ValueError(
+                    f"unknown processor {processor!r}: pass {BUILTIN_PROCESSOR!r} or a "
+                    f"Processor object"
+                )
+            if processor is not None and not isinstance(processor, str):
                 if output is not None or catalog is not None:
                     raise ValueError(
                         "a custom processor is responsible for its own output; "

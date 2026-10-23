@@ -1,6 +1,7 @@
 PY ?= .venv/bin/python
 RUFF ?= $(PY) -m ruff
 PYTEST ?= $(PY) -m pytest
+MYPY ?= $(PY) -m mypy
 MYST ?= npx -y mystmd@1.3.0
 # Interpreter that can import GNU Radio.  It cannot be the project venv: GNU Radio
 # here is the Python 3.10 conda env /opt/miniforge3/envs/gnuradio310, while the
@@ -9,7 +10,7 @@ MYST ?= npx -y mystmd@1.3.0
 GR_PY ?= $(shell [ -x /opt/miniforge3/envs/gnuradio310/bin/python ] \
 	&& echo /opt/miniforge3/envs/gnuradio310/bin/python || echo python3)
 
-.PHONY: help install test test-fast lint format check gr-info flow-check flow-live flow-channel-map campaign docs docs-serve daemon daemon-install clean
+.PHONY: help install test test-fast lint format typecheck coverage check gr-info flow-check flow-live flow-channel-map campaign docs docs-serve daemon daemon-install clean
 
 help:
 	@echo "rfstream development targets"
@@ -18,7 +19,9 @@ help:
 	@echo "  test-fast  run the test suite, stopping at the first failure"
 	@echo "  lint       run ruff check"
 	@echo "  format     run ruff format and ruff check --fix"
-	@echo "  check      lint + test"
+	@echo "  typecheck  run mypy over the package"
+	@echo "  coverage   run the tests with a coverage report"
+	@echo "  check      lint + typecheck + test"
 	@echo "  gr-info           show which interpreter/GNU Radio the flow uses"
 	@echo "  flow-check        run the headless MiniCorneta flow smoke test"
 	@echo "  flow-live         acquire from the appliance and run the flow on it"
@@ -46,7 +49,13 @@ format:
 	$(RUFF) check --fix .
 	$(RUFF) format .
 
-check: lint test
+typecheck:
+	$(MYPY)
+
+coverage:
+	$(PYTEST) -q --cov=rfstream --cov-report=term-missing
+
+check: lint typecheck test
 
 # Shows and verifies the interpreter used for the GNU Radio flow, so a missing
 # or mismatched environment is caught here instead of inside a flow run.

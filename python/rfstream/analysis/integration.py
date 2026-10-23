@@ -27,7 +27,7 @@ class IntegrationRow:
         n_spectra: Number of spectra averaged into the row.
     """
 
-    power: Spectrum
+    power: NDArray[np.float64]
     n_spectra: int
 
 

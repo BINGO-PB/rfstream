@@ -7,7 +7,7 @@ does not know about HoloViews.  Everything crosses this boundary as xarray.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Final, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, Final, Literal, TypeAlias, cast
 
 import numpy as np
 
@@ -108,6 +108,18 @@ def _divisor(unit: FrequencyUnit) -> float:
         raise ValueError(f"unknown frequency unit {unit!r}; use 'Hz' or 'MHz'") from exc
 
 
+def _log10(power: xr.DataArray) -> xr.DataArray:
+    """Return ``log10(power)`` keeping the xarray wrapper.
+
+    ``np.log10`` goes through ``DataArray.__array_ufunc__`` and does return a
+    ``DataArray``, but numpy's stubs describe the result as a bare ``ndarray``;
+    the cast keeps the type checker honest without a runtime cost.
+    """
+    import xarray as xr
+
+    return cast(xr.DataArray, np.log10(power))
+
+
 def _require_holoviews() -> Any:
     """Import holoviews lazily with an actionable error message."""
     try:
@@ -140,7 +152,7 @@ def _power_variable(dataset: xr.Dataset | xr.DataArray) -> xr.DataArray:
             return dataset[name]
     raise ValueError(
         f"no power variable found; expected one of power_corrected, power, power_raw, "
-        f"got {sorted(dataset.data_vars)}"
+        f"got {sorted(map(str, dataset.data_vars))}"
     )
 
 
@@ -178,12 +190,19 @@ def hv_waterfall(
         ValueError: If the input is not a two-dimensional spectrogram.
     """
     hv = _require_holoviews()
-    power = dataset["power"] if hasattr(dataset, "data_vars") and "power" in dataset else dataset
+    import xarray as xr
+
+    if isinstance(dataset, xr.Dataset):
+        if "power" not in dataset:
+            raise ValueError(f"hv_waterfall() needs a 'power' variable, found {dataset.data_vars}")
+        power = dataset["power"]
+    else:
+        power = dataset
     if power.ndim != 2:
         raise ValueError(f"hv_waterfall() needs a 2D spectrogram, got dims {power.dims}")
     power = _in_unit(power, unit)
     if log:
-        power = np.log10(power.where(power > 0))
+        power = _log10(power.where(power > 0))
     image = hv.Image(power, kdims=[FREQUENCY_DIM, "time"], vdims=["power"])
     return image.opts(
         cmap=cmap,
