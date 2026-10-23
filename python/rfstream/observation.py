@@ -27,6 +27,7 @@ from numpy.typing import NDArray
 
 from ._version import __version__
 from .core import CU8, CU8_SAMPLE_BYTES, StreamBlock
+from .logs import get_logger
 from .types import (
     ByteCount,
     Fraction,
@@ -37,6 +38,8 @@ from .types import (
     SampleRate,
     Seconds,
 )
+
+logger = get_logger(__name__)
 
 OBSERVATION_SCHEMA: Final[str] = "rfstream.observation"
 """Identifier stored in every observation sidecar."""
@@ -630,6 +633,15 @@ class Recorder:
             self._closed = True
             self._metadata = replace(self._metadata, stop=stop or utc_now())
             self._flush_sidecar()
+            logger.info(
+                "observation recorded",
+                extra={
+                    "path": str(self.data_path),
+                    "samples": self._metadata.sample_count,
+                    "bytes": self._metadata.data_bytes,
+                    "packet_loss": self._metadata.packet_loss,
+                },
+            )
         return Observation(metadata=self._metadata, path=self.data_path, samples=None)
 
     def __enter__(self) -> Recorder:

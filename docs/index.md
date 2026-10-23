@@ -68,6 +68,57 @@ hv_hi_spectrum(hi)
    FLOW            GNU Radio flow driven by GNURadioProcessor (external module)
 ```
 
+## Where the files go
+
+Nothing in the library hard-codes a directory. `RuntimeConfig` answers two
+questions — *where* and *what name* — and enforces two safety rules:
+
+```python
+from rfstream import RuntimeConfig, configure_logging
+
+config = RuntimeConfig.load()          # file + environment + defaults
+configure_logging(config.log_level, fmt=config.log_format, log_dir=config.log_dir)
+
+target = config.destination("hi_scan", suffix=".h5")
+# -> observations/hi_scan_20261023T150400Z.h5
+```
+
+* a generated name always carries a **UTC timestamp** (`20261023T150400Z`), so
+  files sort chronologically;
+* the destination is **never an existing path**: `-1`, `-2`, ... is appended
+  instead. Nothing is overwritten by accident, and neither is anything else:
+  `Recorder`, `ObservationCatalog` and `HDF5SpectrumWriter` all refuse to
+  replace a recording unless `overwrite=True` is asked for explicitly.
+
+Settings are read from, in order of precedence, an explicit path, the
+environment (`RFSTREAM_DATA_ROOT`, `RFSTREAM_LOG_DIR`, `RFSTREAM_LOG_LEVEL`,
+`RFSTREAM_LOG_FORMAT`, `RFSTREAM_CATALOG_ROOT`, `RFSTREAM_NAME_TEMPLATE`) and a
+config file named by `RFSTREAM_CONFIG` or found at
+`$XDG_CONFIG_HOME/rfstream/config.toml`:
+
+```toml
+[paths]
+data_root = "/data/rf"
+catalog_root = "/data/rf/catalog"
+log_dir = "/var/log/rfstream"
+
+[logging]
+level = "INFO"
+format = "json"        # one JSON object per line, for journald or a log pipeline
+
+[naming]
+template = "{name}_{timestamp}"
+```
+
+Log records carry their values as fields rather than inside the message, so a
+GNU Radio flow, a long acquisition and the daemon all produce the same
+machine-readable shape:
+
+```json
+{"ts": "2026-10-23T15:04:00.123Z", "level": "INFO", "logger": "rfstream.client",
+ "message": "observation finished", "observation_id": "hi_001", "samples": 5760000}
+```
+
 The single rule that keeps this maintainable:
 
 > HoloViews does not know RFStream, RFStream does not know HoloViews; they meet

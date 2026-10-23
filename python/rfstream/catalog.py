@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from .logs import get_logger
 from .observation import (
     Observation,
     ObservationMetadata,
@@ -31,6 +32,8 @@ from .observation import (
     utc_now,
 )
 from .types import Hertz, SampleCount, SampleRate, Seconds
+
+logger = get_logger(__name__)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import xarray as xr
@@ -352,6 +355,10 @@ class ObservationCatalog:
         entries[key] = entry
         self._entries = entries
         self._save()
+        logger.info(
+            "observation registered",
+            extra={"observation": key, "catalog": str(self.root), "data_file": stored},
+        )
         return entry
 
     def unregister(self, name: str) -> None:
@@ -370,6 +377,9 @@ class ObservationCatalog:
         del entries[key]
         self._entries = entries
         self._save()
+        logger.info(
+            "observation unregistered", extra={"observation": key, "catalog": str(self.root)}
+        )
 
     def sync(self, *, overwrite: bool = False) -> list[str]:
         """Index sidecars found under the root, without a prior registration.

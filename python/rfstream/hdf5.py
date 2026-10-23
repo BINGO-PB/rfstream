@@ -32,6 +32,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ._version import __version__
+from .logs import get_logger
+
+logger = get_logger(__name__)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import h5py
@@ -225,8 +228,9 @@ class HDF5SpectrumWriter:
         path: Destination ``*.h5`` path.
         title: Human-readable description stored in the root attributes.
         attrs: Extra root attributes.
-        overwrite: Truncate an existing file; when false the file is opened for
-            appending and existing groups are kept.
+        overwrite: Replace an existing file.  When false (the default) an
+            existing path raises :class:`FileExistsError` instead of being
+            truncated; a recording is never destroyed by a re-run.
 
     Raises:
         FileExistsError: If the file exists and ``overwrite`` is false.
@@ -243,7 +247,7 @@ class HDF5SpectrumWriter:
         *,
         title: str | None = None,
         attrs: Mapping[str, Any] | None = None,
-        overwrite: bool = True,
+        overwrite: bool = False,
     ) -> None:
         """Open the file and write the root attributes."""
         h5py = require_h5py()
@@ -254,6 +258,7 @@ class HDF5SpectrumWriter:
         self._lock = threading.Lock()
         self._closed = False
         self._file = h5py.File(self.path, "w")
+        logger.debug("spectra file opened", extra={"path": str(self.path)})
         self._file.attrs["schema"] = HDF5_SCHEMA
         self._file.attrs["schema_version"] = HDF5_SCHEMA_VERSION
         self._file.attrs["software_version"] = __version__

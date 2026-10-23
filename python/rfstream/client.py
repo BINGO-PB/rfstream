@@ -33,6 +33,7 @@ from .catalog import ObservationCatalog, validate_name
 from .control import RFControlClient, RFControlError
 from .core import BUILTIN_PROCESSOR, CU8, Processor, StreamBlock
 from .fake import FakeStream
+from .logs import get_logger
 from .observation import (
     DATA_SUFFIX,
     DEFAULT_BLOCK_SAMPLES,
@@ -51,6 +52,8 @@ from .types import (
     Seconds,
 )
 from .udp import UDPStream
+
+logger = get_logger(__name__)
 
 DEFAULT_CONTROL_PORT: Final[int] = 50_001
 """Default TCP port of the daemon control plane."""
@@ -512,7 +515,17 @@ class RFClient:
                 extra=extra,
             )
             self._state = ClientState.CONFIGURED
-            return self._status_from(self._backend.fields())
+            status = self._status_from(self._backend.fields())
+        logger.info(
+            "client configured",
+            extra={
+                "target": self.target,
+                "center_frequency": status.center_frequency,
+                "sample_rate": status.sample_rate,
+                "gain": status.gain,
+            },
+        )
+        return status
 
     def start(self) -> RFStatus:
         """Begin streaming and move to ``STREAMING``.
@@ -532,7 +545,9 @@ class RFClient:
             self._state = ClientState.STREAMING
             self._samples_received = 0
             self._lost_packets = 0
-            return self._status_from(self._backend.fields())
+            status = self._status_from(self._backend.fields())
+        logger.info("streaming started", extra={"target": self.target, "source": status.source})
+        return status
 
     def stop(self) -> RFStatus:
         """Stop streaming and return to ``CONFIGURED``.
@@ -552,7 +567,16 @@ class RFClient:
                 self._backend.stop()
             finally:
                 self._state = ClientState.CONFIGURED
-            return self._status_from(self._backend.fields())
+            status = self._status_from(self._backend.fields())
+        logger.info(
+            "streaming stopped",
+            extra={
+                "target": self.target,
+                "samples_received": self._samples_received,
+                "lost_packets": self._lost_packets,
+            },
+        )
+        return status
 
     def read(self, nsamples: SampleCount = DEFAULT_BLOCK_SAMPLES) -> StreamBlock:
         """Read one block from the active stream.
@@ -713,6 +737,14 @@ class RFClient:
                 "observation_id": observation_id,
                 **dict(metadata or {}),
             }
+            logger.info(
+                "observation started",
+                extra={
+                    "observation_id": observation_id,
+                    "target_samples": target_samples,
+                    "output": None if output is None else str(output),
+                },
+            )
 
             if isinstance(processor, str) and processor != BUILTIN_PROCESSOR:
                 raise ValueError(
@@ -775,6 +807,14 @@ class RFClient:
                 observation = recorder.close(stop=utc_now())
                 if catalog is not None and name is not None:
                     catalog.register(name, observation, overwrite=overwrite)
+                logger.info(
+                    "observation finished",
+                    extra={
+                        "observation_id": observation_id,
+                        "samples": observation.sample_count,
+                        "path": str(observation.path) if observation.path else None,
+                    },
+                )
                 return observation
 
             samples = np.concatenate(collected, axis=0)
@@ -790,6 +830,10 @@ class RFClient:
                 blocks=len(collected),
                 protocol_version=status.protocol_version,
                 extra=extra,
+            )
+            logger.info(
+                "observation finished",
+                extra={"observation_id": observation_id, "samples": int(samples.shape[0])},
             )
             return Observation.from_memory(metadata_final, samples)
 

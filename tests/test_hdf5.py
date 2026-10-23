@@ -136,6 +136,15 @@ def test_writer_validates_its_inputs(tmp_path: Path) -> None:
         HDF5SpectrumWriter(path, overwrite=False)
 
 
+def test_an_existing_file_is_not_truncated_by_default(tmp_path: Path) -> None:
+    """The safe behaviour must be the default: `overwrite` is opt-in."""
+    path = tmp_path / "spectra.h5"
+    path.write_bytes(b"previous recording")
+    with pytest.raises(FileExistsError, match="already exists"):
+        HDF5SpectrumWriter(path)
+    assert path.read_bytes() == b"previous recording"
+
+
 def test_reader_rejects_foreign_files(tmp_path: Path) -> None:
     foreign = tmp_path / "foreign.h5"
     with h5py.File(foreign, "w") as handle:

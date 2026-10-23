@@ -35,6 +35,7 @@ from .catalog import (
     validate_name,
 )
 from .client import ClientState, RFClient, RFClientError, RFClientStateError, RFStatus
+from .config import ConfigError, RuntimeConfig, timestamp_slug, unique_path
 from .control import RFControlClient, RFControlError
 from .core import BUILTIN_PROCESSOR, CU8, Processor, RFStream, StreamBlock
 from .device import RFDevice
@@ -42,6 +43,7 @@ from .fake import FakeStream
 from .fakeserver import FakeServer
 from .file import FileStream
 from .hdf5 import HDF5SpectrumWriter, read_spectra_hdf5
+from .logs import JsonFormatter, configure_logging, get_logger
 from .observation import (
     Observation,
     ObservationMetadata,
@@ -65,6 +67,7 @@ __all__ = [
     "CatalogError",
     "ChannelProduct",
     "ClientState",
+    "ConfigError",
     "DuplicateObservationError",
     "FakeServer",
     "FakeStream",
@@ -72,6 +75,7 @@ __all__ = [
     "FlowResult",
     "GNURadioProcessor",
     "HDF5SpectrumWriter",
+    "JsonFormatter",
     "Observation",
     "ObservationCatalog",
     "ObservationMetadata",
@@ -87,6 +91,7 @@ __all__ = [
     "RFStatus",
     "RFStream",
     "Recorder",
+    "RuntimeConfig",
     "StageProgress",
     "StageResult",
     "StreamBlock",
@@ -94,11 +99,15 @@ __all__ = [
     "UnknownObservationError",
     "XArrayReader",
     "__version__",
+    "configure_logging",
     "default_campaign_name",
     "default_stages",
+    "get_logger",
     "inspect_product",
     "load_flow",
     "read_spectra_hdf5",
+    "timestamp_slug",
+    "unique_path",
     "utc_now",
     "validate_name",
 ]
