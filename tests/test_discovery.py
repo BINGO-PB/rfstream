@@ -509,6 +509,9 @@ def test_diagnose_reports_interfaces_arp_and_sources(monkeypatch):
         lambda path="/proc/net/arp": {"192.168.10.150": "00:08:ee:40:4e:9f"},
     )
     monkeypatch.setattr(discovery, "discover_uhd", lambda timeout, addrs=(): [])
+    monkeypatch.setattr(
+        discovery, "_uhd_executable", lambda: "/usr/bin/uhd_find_devices"
+    )
 
     report = "\n".join(discovery.diagnose(DiscoveryConfig(ssh=False)))
 
