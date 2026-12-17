@@ -12,6 +12,7 @@ import subprocess
 from dataclasses import replace
 
 import pytest
+
 from rfstream import discovery
 from rfstream.discovery import (
     Credentials,
