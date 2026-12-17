@@ -25,7 +25,7 @@ from .._version import __version__
 from ..core import CU8, RFStream, StreamBlock
 from ..observation import DEFAULT_BLOCK_SAMPLES, Observation
 from ..types import Hertz, SampleCount, SampleRate, Seconds
-from .cu8 import cu8_to_complex
+from .cu8 import samples_to_complex
 from .integration import IntegrationAccumulator, spectra_per_row
 from .schema import AnalysisProgress, acquisition_attrs, spectrogram_dataset
 from .windows import WINDOW_FUNCTIONS, available_windows, window_values
@@ -327,7 +327,7 @@ class Spectrometer:
         self, frame: NDArray[np.uint8], window_values: NDArray[np.float64]
     ) -> NDArray[np.float64]:
         """Return the unnormalised power spectrum of one frame."""
-        iq = cu8_to_complex(frame)
+        iq = samples_to_complex(frame)
         if self.remove_dc:
             iq = iq - iq.mean()
         transformed = np.fft.fftshift(np.fft.fft(iq * window_values))

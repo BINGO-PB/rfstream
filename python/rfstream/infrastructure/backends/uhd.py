@@ -38,7 +38,7 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import NDArray
 
-from ...core import CU8, RFStream, StreamBlock
+from ...core import CI16, RFStream, StreamBlock
 from ...domain.defaults import DEFAULT_CENTER_FREQUENCY, DEFAULT_SAMPLE_RATE
 from ...domain.errors import RFClientError, RFClientStateError
 from ...logs import get_logger
@@ -54,6 +54,23 @@ DEFAULT_RX_TIMEOUT: Final[Seconds] = 1.0
 
 DEFAULT_ANTENNA: Final[str] = "RX2"
 """Reasonable default on the B2xx/N2xx daughterboards."""
+
+MAX_DIGITAL_GAIN: Final[float] = 65_536.0
+"""Ceiling of the optional digital gain applied before the CI16 conversion."""
+
+CI16_HEADROOM: Final[float] = 0.9
+"""Fraction of full scale the strongest sample may occupy after scaling."""
+
+CI16_FULL_SCALE: Final[float] = 2047.0
+"""Full scale used for the USRP conversion: 12 effective bits in an int16.
+
+Eight bits left a quiet input with one or two codes and a flat spectrum; twelve
+keeps 24 dB more of it — the ADC on an N200 delivers 14, so there is nothing to
+gain by going further.
+"""
+
+CI16_DEAD_BAND: Final[tuple[float, float]] = (0.1, 0.95)
+"""Peak range that leaves the digital gain alone; outside it is re-derived."""
 
 
 class UHDError(RuntimeError):
@@ -77,6 +94,122 @@ def _load_uhd() -> Any:
             "(or the distro package python3-uhd)"
         ) from exc
     return uhd
+
+
+def _first(obj: Any, *names: str) -> Any | None:
+    """Return the first attribute of ``obj`` that exists among ``names``."""
+    for name in names:
+        found = getattr(obj, name, None)
+        if found is not None:
+            return found
+    return None
+
+
+def tune_request(module: Any, frequency: float) -> Any:
+    """Build a tune request in either the pybind11 or the Boost.Python API.
+
+    UHD 4.x moved the Python API to pybind11 (``uhd.types.TuneRequest``), while
+    UHD 3.x exposed module-level factories (``uhd.tune_request``).  Both are
+    accepted so the backend runs against either binding.
+
+    Args:
+        module: The ``uhd`` module.
+        frequency: Centre frequency in Hz.
+
+    Returns:
+        Whatever ``set_rx_freq`` accepts for this binding.
+    """
+    types = getattr(module, "types", None)
+    modern = _first(types, "TuneRequest") if types is not None else None
+    if modern is not None:
+        return modern(float(frequency))
+    legacy = _first(module, "tune_request")
+    if legacy is not None:  # pragma: no cover - UHD 3.x
+        return legacy(float(frequency))
+    return float(frequency)
+
+
+def stream_args(
+    module: Any, *, cpu_format: str, otw_format: str, channels: list[int]
+) -> Any:
+    """Build the stream arguments for either binding flavour.
+
+    Args:
+        module: The ``uhd`` module.
+        cpu_format: Host-side sample format, e.g. ``fc32``.
+        otw_format: Wire format, e.g. ``sc16``.
+        channels: Channel list.
+
+    Returns:
+        The stream arguments object.
+
+    Raises:
+        UHDError: If the module exposes no known constructor.
+    """
+    usrp = getattr(module, "usrp", None)
+    modern = _first(usrp, "StreamArgs") if usrp is not None else None
+    if modern is not None:
+        args = modern(cpu_format, otw_format)
+        args.channels = list(channels)
+        return args
+    legacy = _first(module, "stream_args")
+    if legacy is not None:  # pragma: no cover - UHD 3.x
+        return legacy(cpu_format=cpu_format, otw_format=otw_format, channels=list(channels))
+    raise UHDError(
+        "this pyuhd exposes neither uhd.usrp.StreamArgs nor stream_args(); "
+        "install a binding that matches the UHD library"
+    )
+
+
+def rx_metadata(module: Any) -> Any | None:
+    """Create the reusable RX metadata object for either binding."""
+    types = getattr(module, "types", None)
+    modern = _first(types, "RXMetadata") if types is not None else None
+    if modern is not None:
+        return modern()
+    legacy = _first(module, "rx_metadata_t")
+    if legacy is not None:  # pragma: no cover - UHD 3.x
+        return legacy()
+    return None  # pragma: no cover - defensive
+
+
+def stream_cmd(module: Any, *, start: bool) -> Any:
+    """Build a start/stop stream command for either binding flavour.
+
+    Args:
+        module: The ``uhd`` module.
+        start: ``True`` for continuous RX, ``False`` to stop it.
+
+    Returns:
+        The stream command object.
+
+    Raises:
+        UHDError: If the module exposes no known stream command.
+    """
+    types = getattr(module, "types", None)
+    command = _first(types, "StreamCMD") if types is not None else None
+    mode = _first(types, "StreamMode") if types is not None else None
+    if command is not None and mode is not None:
+        return command(mode.start_cont if start else mode.stop_cont)
+    legacy = _first(module, "stream_cmd_t")
+    legacy_mode = _first(module, "stream_mode_t")
+    if legacy is not None and legacy_mode is not None:  # pragma: no cover - UHD 3.x
+        name = "STREAM_MODE_START_CONTINUOUS" if start else "STREAM_MODE_STOP_CONTINUOUS"
+        return legacy(getattr(legacy_mode, name))
+    raise UHDError(
+        "this pyuhd exposes neither uhd.types.StreamCMD nor stream_cmd_t(); "
+        "install a binding that matches the UHD library"
+    )
+
+
+def error_code_names(module: Any) -> tuple[Any, Any]:
+    """Return the ``(overflow, timeout)`` error codes the binding defines."""
+    types = getattr(module, "types", None)
+    codes = _first(types, "RXMetadataErrorCode") if types is not None else None
+    if codes is not None:
+        return _first(codes, "overflow"), _first(codes, "timeout")
+    legacy = _first(module, "rx_metadata_t")
+    return _first(legacy, "ERROR_CODE_OVERFLOW"), _first(legacy, "ERROR_CODE_TIMEOUT")
 
 
 def find_usrps(args: str = "", *, uhd: Any | None = None) -> list[dict[str, Any]]:
@@ -131,8 +264,28 @@ def complex_to_cu8(
     return pairs
 
 
+def complex_to_ci16(
+    values: NDArray[np.complexfloating], *, full_scale: float = CI16_FULL_SCALE
+) -> NDArray[np.int16]:
+    """Interleave complex samples into the CI16 layout ``[I0, Q0, I1, Q1, ...]``.
+
+    Args:
+        values: Complex samples in units of full scale (``±1`` for a USRP).
+        full_scale: Integer amplitude that corresponds to ``±1``.
+
+    Returns:
+        An ``(n, 2)`` ``int16`` array, saturated so an overdriven input clips
+        instead of wrapping around.
+    """
+    iq = np.asarray(values, dtype=np.complex64)
+    pairs = np.empty((iq.size, 2), dtype=np.int16)
+    pairs[:, 0] = np.rint(np.clip(iq.real, -1.0, 1.0) * full_scale).astype(np.int16)
+    pairs[:, 1] = np.rint(np.clip(iq.imag, -1.0, 1.0) * full_scale).astype(np.int16)
+    return pairs
+
+
 class UHDStream(RFStream):
-    """Receive CU8 blocks from a USRP through ``pyuhd``.
+    """Receive CI16 blocks from a USRP through ``pyuhd``.
 
     Args:
         address: Network address of the USRP; part of the UHD device arguments
@@ -186,6 +339,7 @@ class UHDStream(RFStream):
         self._device: Any = device
         self._rx_stream: Any = None
         self._metadata: Any = None
+        self._digital_gain: float | None = None
 
     @property
     def device(self) -> Any:
@@ -217,6 +371,7 @@ class UHDStream(RFStream):
         self._open_rx_stream()
         self.sample_index = 0
         self.overflows = 0
+        self._digital_gain = None
         logger.info(
             "usrp streaming",
             extra={
@@ -233,10 +388,9 @@ class UHDStream(RFStream):
             self.device.set_master_clock_rate(self.clock_rate)
         self.device.set_rx_rate(self.requested_sample_rate, 0)
         self.sample_rate = float(self.device.get_rx_rate(0))
-        tune = self.requested_center_frequency
-        if self._uhd is not None:
-            tune = self._uhd.tune_request(self.requested_center_frequency)
-        self.device.set_rx_freq(tune, 0)
+        module = self._uhd or _load_uhd()
+        self._uhd = module
+        self.device.set_rx_freq(tune_request(module, self.requested_center_frequency), 0)
         self.center_frequency = float(self.device.get_rx_freq(0))
         if self.requested_gain is not None and self.requested_gain != "auto":
             self.device.set_rx_gain(float(self.requested_gain), 0)
@@ -249,18 +403,16 @@ class UHDStream(RFStream):
         """Create the RX streamer and the reusable metadata object."""
         module = self._uhd or _load_uhd()
         self._uhd = module
-        stream_args = module.stream_args(cpu_format="fc32", otw_format="sc16", channels=[0])
+        args = stream_args(module, cpu_format="fc32", otw_format="sc16", channels=[0])
         if self.subdev:
-            stream_args.args = f"subdev={self.subdev}"
-        self._rx_stream = self.device.get_rx_stream(stream_args)
-        self._metadata = module.rx_metadata_t()
-        self._rx_stream.issue_stream_cmd(
-            module.stream_cmd_t(module.stream_mode_t.STREAM_MODE_START_CONTINUOUS)
-        )
+            args.args = f"subdev={self.subdev}"
+        self._rx_stream = self.device.get_rx_stream(args)
+        self._metadata = rx_metadata(module)
+        self._rx_stream.issue_stream_cmd(stream_cmd(module, start=True))
         logger.debug(
             "usrp stream configured",
             extra={
-                "otw_format": getattr(stream_args, "otw_format", "?"),
+                "otw_format": getattr(args, "otw_format", "?"),
                 "mtu": getattr(self._rx_stream, "get_max_num_samps", lambda: 0)(),
             },
         )
@@ -270,9 +422,7 @@ class UHDStream(RFStream):
         if self._rx_stream is not None:
             module = self._uhd or _load_uhd()
             try:
-                self._rx_stream.issue_stream_cmd(
-                    module.stream_cmd_t(module.stream_mode_t.STREAM_MODE_STOP_CONTINUOUS)
-                )
+                self._rx_stream.issue_stream_cmd(stream_cmd(module, start=False))
             except Exception:
                 logger.debug("could not stop the usrp stream cleanly")
             self._rx_stream = None
@@ -287,7 +437,7 @@ class UHDStream(RFStream):
             nsamples: Number of complex samples requested.
 
         Returns:
-            A CU8 block; the block may be shorter than requested when the device
+            A CI16 block; the block may be shorter than requested when the device
             hands over what it has.
 
         Raises:
@@ -297,14 +447,14 @@ class UHDStream(RFStream):
         if self._rx_stream is None:
             raise RuntimeError("UHDStream is not started")
         buffer = np.zeros(int(nsamples), dtype=np.complex64)
-        received, metadata = self._rx_stream.recv(buffer, self._metadata, self.timeout)
+        received, metadata = self._receive(buffer)
         overflow = self._note_errors(metadata)
         if received == 0:
             raise TimeoutError(
                 f"the USRP delivered no samples in {self.timeout:g}s"
                 + (" (overflow reported)" if overflow else "")
             )
-        samples = complex_to_cu8(buffer[:received])
+        samples = complex_to_ci16(self._scaled(buffer[:received]))
         block = StreamBlock(
             samples=samples,
             sample_index=self.sample_index,
@@ -312,28 +462,94 @@ class UHDStream(RFStream):
             center_frequency=self.center_frequency,
             metadata={
                 "source": "uhd",
-                "format": CU8,
+                "format": CI16,
                 "device": self.address or self.args,
                 "overflow": overflow,
+                "digital_gain": self._digital_gain,
                 "lost_samples": int(getattr(metadata, "out_of_sequence", 0) or 0),
             },
         )
         self.sample_index += int(received)
         return block
 
+    def _receive(self, buffer: NDArray[np.complex64]) -> tuple[int, Any]:
+        """Receive into ``buffer`` and return ``(samples, metadata)``.
+
+        The Boost.Python bindings return ``(count, metadata)``, while the
+        pybind11 ones return only the count and fill the metadata object passed
+        in.  Both shapes are accepted here.
+
+        Args:
+            buffer: Destination array for the complex samples.
+
+        Returns:
+            The number of samples received and the metadata object.
+        """
+        result = self._rx_stream.recv(buffer, self._metadata, self.timeout)
+        if isinstance(result, tuple):
+            count, metadata = result
+            return int(count), metadata
+        return int(result), self._metadata
+
+    def _scaled(self, values: NDArray[np.complex64]) -> NDArray[np.complex64]:
+        """Scale ``values`` before the CI16 conversion and return the result.
+
+        A real USRP hands over ``fc32`` samples, and a weak input (a quiet band,
+        a short antenna) leaves only a couple of LSB once quantised: the
+        quantisation noise that follows is white, so after an integration the
+        waterfall collapses into a flat line.  Scaling to almost full scale
+        before quantising recovers those bits.
+
+        The factor is decided once per session from the first block and kept,
+        so the waterfall scale does not jump; it is reported in the block
+        metadata.  If a later block would clip, the factor is reduced instead of
+        truncating the signal.
+
+        Args:
+            values: Complex samples in units of full scale.
+
+        Returns:
+            The same samples multiplied by the digital gain.
+        """
+        if self._digital_gain is None:
+            peak = float(np.abs(values).max()) if values.size else 0.0
+            self._digital_gain = (
+                max(1.0, min(MAX_DIGITAL_GAIN, CI16_HEADROOM / peak)) if peak > 0 else 1.0
+            )
+            logger.info(
+                "usrp digital gain",
+                extra={"digital_gain": self._digital_gain, "peak": peak},
+            )
+        scaled = values * self._digital_gain
+        peak = float(np.abs(scaled).max()) if scaled.size else 0.0
+        low, high = CI16_DEAD_BAND
+        if peak and not low <= peak <= high:
+            # Fora da faixa morta o ganho é rederivado. Isso importa porque o
+            # primeiro bloco traz o transiente de sintonia: congelar o ganho nele
+            # deixava o regime estacionário (dezenas de dB abaixo) sem nenhum bit.
+            self._digital_gain = max(
+                1.0, min(MAX_DIGITAL_GAIN, self._digital_gain * CI16_HEADROOM / peak)
+            )
+            logger.debug(
+                "usrp digital gain adjusted",
+                extra={"digital_gain": self._digital_gain, "peak": peak},
+            )
+            scaled = values * self._digital_gain
+        return scaled
+
     def _note_errors(self, metadata: Any) -> bool:
         """Count overflows and report the first timeout; return ``overflow``."""
         if self._uhd is None:
             return False
-        codes = getattr(self._uhd, "rx_metadata_t", None)
+        overflow_code, timeout_code = error_code_names(self._uhd)
         code = getattr(metadata, "error_code", None)
-        if codes is None or code is None:
+        if code is None or overflow_code is None:
             return False
-        if code == getattr(codes, "ERROR_CODE_OVERFLOW", object()):
+        if overflow_code is not None and code == overflow_code:
             self.overflows += 1
             logger.warning("usrp overflow", extra={"overflows": self.overflows})
             return True
-        if code == getattr(codes, "ERROR_CODE_TIMEOUT", object()):
+        if timeout_code is not None and code == timeout_code:
             logger.debug("usrp receive timeout", extra={"timeouts": True})
         return False
 
@@ -441,7 +657,7 @@ class UHDBackend:
         self.streaming = False
 
     def read(self, nsamples: SampleCount) -> StreamBlock:
-        """Read one CU8 block from the USRP."""
+        """Read one CI16 block from the USRP."""
         if self.stream is None:
             raise RFClientStateError("the uhd backend is not streaming")
         return self.stream.read(nsamples)
@@ -455,7 +671,7 @@ class UHDBackend:
             "gain": self.gain,
             "data_host": "local",
             "data_port": 0,
-            "format": CU8,
+            "format": CI16,
             "protocol": 1,
             "device": self.address or self.args or "uhd",
             "device_args": self.args,

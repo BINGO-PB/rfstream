@@ -353,3 +353,22 @@ def test_publication_is_throttled_independently_of_integration(settings):
             service.spectra.get(timeout=0.25)
         service.spectra.get(timeout=2)
         assert time.monotonic() - started >= 0.8
+
+
+# -- read sizing ------------------------------------------------------------
+
+
+def test_request_samples_keeps_one_datagram_for_the_daemon():
+    """O daemon já devolve um datagrama por pedido; pedir mais só soma latência."""
+    from rfstream.service import request_samples
+
+    assert request_samples("udp", 2.4e6) == 1
+
+
+def test_request_samples_asks_for_a_block_from_backends_that_honour_it():
+    """Pedir 1 amostra num USRP nunca fecha uma integração."""
+    from rfstream.service import MAX_BLOCK_SAMPLES, request_samples
+
+    assert request_samples("uhd", 2.4e6) == MAX_BLOCK_SAMPLES
+    assert request_samples("fake", 100e3) == 5000  # 50 ms
+    assert request_samples("file", 0) == 1  # nunca zero nem negativo

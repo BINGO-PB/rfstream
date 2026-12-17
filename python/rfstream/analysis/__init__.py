@@ -29,7 +29,13 @@ from .baseline import (
     median_filter,
     remove_baseline,
 )
-from .cu8 import CU8_MIDPOINT, cu8_to_complex
+from .cu8 import (
+    CI16_FULL_SCALE,
+    CU8_MIDPOINT,
+    ci16_to_complex,
+    cu8_to_complex,
+    samples_to_complex,
+)
 from .integration import (
     IntegrationAccumulator,
     IntegrationRow,
@@ -56,6 +62,7 @@ from .spectrometer import (
 )
 
 __all__ = [
+    "CI16_FULL_SCALE",
     "CU8_MIDPOINT",
     "DEFAULT_ARPLS_ITERATIONS",
     "DEFAULT_ARPLS_LAMBDA",
@@ -86,11 +93,13 @@ __all__ = [
     "bandpass_response",
     "bandpass_window",
     "channel_mask",
+    "ci16_to_complex",
     "cu8_to_complex",
     "hot_cold_calibration",
     "median_filter",
     "remove_baseline",
     "remove_peaks",
+    "samples_to_complex",
     "spectra_per_row",
     "spectrogram_dataset",
     "spectrum_dataset",

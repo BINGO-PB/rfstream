@@ -15,11 +15,11 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
 
-from .analysis.cu8 import cu8_to_complex
+from .analysis.cu8 import samples_to_complex
 from .analysis.live import IntegratedSpectrum, IQIntegrator
 from .analysis.schema import spectrogram_dataset
 from .client import ClientState, RFClient, RFClientStateError, RFStatus
@@ -71,6 +71,35 @@ class ObservationEvent:
     kind: Literal["state", "error", "gap", "closed"]
     status: RFStatus | None = None
     message: str = ""
+
+
+BLOCK_SECONDS: Final[float] = 0.05
+"""Length of one read request, in seconds, for backends that honour the count."""
+
+MAX_BLOCK_SAMPLES: Final[int] = 65_536
+"""Ceiling of one read request, so a fast radio does not ask for a huge buffer."""
+
+
+def request_samples(source: str, sample_rate: float) -> int:
+    """Return how many samples to ask the client for on each read.
+
+    The daemon (``udp``) streams datagrams: one request already returns one
+    whole datagram, so asking for more only adds latency.  Every other backend
+    honours the count, and asking for a single sample there (the old behaviour)
+    makes a real radio deliver ~2.4 million reads per second — no integration
+    ever completes.
+
+    Args:
+        source: Backend kind, as reported by ``RFClient.source``.
+        sample_rate: Configured sample rate in samples per second.
+
+    Returns:
+        The number of samples to request, at least 1.
+    """
+    if source == "udp":
+        return 1
+    wanted = int(max(1.0, float(sample_rate)) * BLOCK_SECONDS)
+    return max(1, min(MAX_BLOCK_SAMPLES, wanted))
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +172,9 @@ class ObservationService:
         self._published = 0.0
         self._deadline = 0.0
         self._session = 0
-        self._thread = threading.Thread(target=self._run, name="rfstream-observation", daemon=True)
+        self._thread = threading.Thread(
+            target=self._run, name="rfstream-observation", daemon=True
+        )
         self._thread.start()
 
     def connect(self) -> Future[RFStatus | None]:
@@ -206,14 +237,27 @@ class ObservationService:
                 channel.get_nowait()
             channel.put_nowait(value)
 
-    def _event(self, kind: Literal["state", "error", "gap", "closed"], message: str = "") -> None:
+    def _event(
+        self, kind: Literal["state", "error", "gap", "closed"], message: str = ""
+    ) -> None:
         self._offer(self.events, ObservationEvent(kind, self._status, message))
 
     def _run(self) -> None:
         try:
             while not self._closing.is_set():
-                streaming = self._status is not None and self._status.streaming
-                delay = max(0.0, self._deadline - time.monotonic()) if streaming else 0.05
+                # Um daemon (``rfstreamd``) entrega amostras desde o connect,
+                # mas o integrador só existe depois do ``start()``. Ler antes
+                # disso levantava AssertionError, o ``_fail`` zerava
+                # ``_settings`` e o ``start()`` seguinte falhava com
+                # "configure() before start()".
+                streaming = (
+                    self._status is not None
+                    and self._status.streaming
+                    and self._integrator is not None
+                )
+                delay = (
+                    max(0.0, self._deadline - time.monotonic()) if streaming else 0.05
+                )
                 try:
                     command = self._commands.get(timeout=min(delay, 0.05))
                 except queue.Empty:
@@ -233,7 +277,9 @@ class ObservationService:
                 while not self._commands.empty():
                     command = self._commands.get_nowait()
                     if command.future.set_running_or_notify_cancel():
-                        command.future.set_exception(RuntimeError("observation service is closed"))
+                        command.future.set_exception(
+                            RuntimeError("observation service is closed")
+                        )
             self._event("closed")
 
     def _execute(self, command: _Command) -> None:
@@ -255,13 +301,17 @@ class ObservationService:
                     settings,
                     sample_rate=self._status.sample_rate,
                     center_frequency=self._status.center_frequency,
-                    gain=self._status.gain if self._status.gain is not None else settings.gain,
+                    gain=self._status.gain
+                    if self._status.gain is not None
+                    else settings.gain,
                 )
             elif command.name == "start":
                 if self._settings is None:
                     raise RFClientStateError("configure() before start()")
                 # Resolve optional xarray before starting the hardware.
-                spectrogram_dataset(np.empty((0, 0)), time=np.empty(0), frequency=np.empty(0))
+                spectrogram_dataset(
+                    np.empty((0, 0)), time=np.empty(0), frequency=np.empty(0)
+                )
                 integrator = self._settings.integrator()
                 self._status = client.start()
                 self._integrator = integrator
@@ -308,13 +358,11 @@ class ObservationService:
             assert self._integrator is not None
             settings = self._settings
             assert settings is not None
-            # One datagram per remote read bounds latency even if packets trickle
-            # in more slowly than the socket timeout. The fake uses short blocks.
-            request = (
-                min(65_536, max(1, int(settings.sample_rate * 0.05)))
-                if self._status.source == "fake"
-                else 1
-            )
+            # O daemon entrega datagramas, então um pedido já devolve um pacote
+            # inteiro: pedir mais só somaria latência. Os outros backends
+            # (fake, arquivo, USRP) respeitam a contagem, e pedir 1 amostra por
+            # leitura num rádio real nunca fecha uma integração.
+            request = request_samples(self._status.source, settings.sample_rate)
             block = self._client.read(request)
             if (block.sample_rate, block.center_frequency) != (
                 self._status.sample_rate,
@@ -326,8 +374,14 @@ class ObservationService:
                 samples_received=self._status.samples_received + block.nsamples,
                 lost_packets=self._status.lost_packets + block.lost_packets,
             )
-            gap = self._expected_sample is not None and block.sample_index != self._expected_sample
-            if self._expected_sample is not None and block.sample_index < self._expected_sample:
+            gap = (
+                self._expected_sample is not None
+                and block.sample_index != self._expected_sample
+            )
+            if (
+                self._expected_sample is not None
+                and block.sample_index < self._expected_sample
+            ):
                 raise ValueError("sample index moved backwards during observation")
             if gap or block.lost_packets:
                 self._discarded_samples += (
@@ -336,7 +390,9 @@ class ObservationService:
                 )
                 self._integrator = settings.integrator()
                 self._row_sample = block.sample_index
-                self._event("gap", "sample discontinuity; unfinished integration discarded")
+                self._event(
+                    "gap", "sample discontinuity; unfinished integration discarded"
+                )
             if self._expected_sample is None:
                 self._row_sample = block.sample_index
                 self._origin_sample = block.sample_index
@@ -345,7 +401,7 @@ class ObservationService:
                 self._discarded_samples += block.nsamples
                 self._row_sample = self._expected_sample
             else:
-                for row in self._integrator.push(cu8_to_complex(block.samples)):
+                for row in self._integrator.push(samples_to_complex(block.samples)):
                     self._rows.append((self._row_sample, row))
                     self._row_sample += row.n_spectra * settings.fft_size
                     self._dirty = True

@@ -7,7 +7,8 @@ datasets.
 
 ```python
 StreamBlock(
-    samples:      uint8 ndarray, shape (N, 2)   # interleaved I, Q (CU8)
+    samples:      uint8 | int16 ndarray, (N, 2)  # I, Q — CU8 from the daemon,
+                                               # CI16 from a USRP
     sample_index: int                           # first sample, from stream origin
     sample_rate:  float                         # samples/s
     center_frequency: float                     # Hz
@@ -16,6 +17,16 @@ StreamBlock(
     metadata:     Mapping[str, Any]             # source annotations
 )
 ```
+
+Two sample formats share the contract:
+
+| Format | dtype | Who produces it | Why |
+|---|---|---|---|
+| `CU8` | `uint8` | `rfstreamd`, the fake source, recorded files | the RTL-SDR wire format |
+| `CI16` | `int16` | the USRP backend | 12 effective bits: casting a quiet USRP input to 8 bits leaves one or two codes and the quantisation noise flattens the integrated spectrum |
+
+`block.format` reports which one the block carries, and
+`rfstream.analysis.samples_to_complex` decodes either.
 
 Derived, read-only properties: `nsamples`, `nbytes`, `duration`, `time_offset`,
 `last_sample_index`, `sample_format`.

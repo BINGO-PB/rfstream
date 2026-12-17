@@ -110,6 +110,7 @@ layers.  The direction is one-way and checked by `tests/test_architecture.py`:
 | `rfstream.domain` | `backends` (Protocol), `observations` (model), `session` (retry policy), `errors`, `defaults` | numpy |
 | `rfstream.infrastructure` | `backends.{fake,file,udp,remote,uhd}` (sources + client adapters), `storage.{hdf5,recorder}` | domain, numpy, h5py |
 | Application | `client`, `catalog`, `campaign`, `recovery`, `service`, `fakeserver`, `control`, `device` (deprecated) | domain, infrastructure |
+| Discovery | `discovery` — network sweep, UHD enumeration, read-only ssh inspection | control, usb, types |
 | Domain core | `core` (`RFStream`, `StreamBlock`, `Processor`), `types`, `protocol` | numpy |
 | Science | `rfstream.analysis.*` (numpy cores in `baseline`, `bandpass`, `rfi`; xarray contracts in `schema`), `rfstream.astronomy.*` | core, types |
 | Flow | `rfstream.processors.gnuradio`, `python/gnuflow/` (external GNU Radio flow) | domain |
