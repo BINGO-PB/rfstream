@@ -4,6 +4,145 @@ Everything above the acquisition layer has been developed and tested against the
 fake source. Bringing up the hardware is therefore a *backend validation*, not the
 start of development: the only change in a notebook is the target string.
 
+## 0. Find the hardware
+
+`rfstream.discovery` is the only place that looks for hardware; clients and
+applications consume its result instead of probing on their own.
+
+```python
+from rfstream import Credentials, DiscoveryConfig, discover_sources
+
+config = DiscoveryConfig(
+    subnets=("192.168.10.0/24",),        # empty scans the local interfaces
+    timeout=1.0,                          # per host
+    ssh_timeout=10.0,                     # ceiling of one ssh inspection
+    uhd_timeout=10.0,                     # uhd_find_devices broadcasts and waits
+    credentials=Credentials(              # only used for the ssh inspection
+        username="uirapuru",
+        key_path="~/.ssh/id_ed25519",
+    ),
+)
+for source in discover_sources(config, use_cache=False):
+    print(source.kind, source.target, source.details)
+```
+
+Four families are reported, in this order:
+
+| `kind` | How it is found | Target produced |
+|---|---|---|
+| `fake` | always present | `fake://` |
+| `rtlsdr-local` | RTL-SDR on this machine's USB bus (sysfs, no root) | `tcp://127.0.0.1:50001` |
+| `uhd` | `pyuhd` or the `uhd_find_devices` CLI | `uhd://<addr>` |
+
+### Installing `pyuhd`
+
+`pip install uhd` only works on Windows: those are the only wheels the project
+publishes. On Linux the bindings are built together with UHD, so link them into
+the virtualenv:
+
+```bash
+scripts/link_pyuhd.sh                 # usa .venv do repositório ou $VIRTUAL_ENV
+scripts/link_pyuhd.sh /caminho/venv
+UHD_PYTHON_SITE=/opt/uhd/lib/python3.12/site-packages scripts/link_pyuhd.sh
+```
+
+The script symlinks only `uhd/` and `libpyuhd*.so`, so the virtualenv keeps its
+own numpy (the bindings must be built for the same numpy major version). Without
+`pyuhd`, `uhd://` cannot stream and discovery falls back to the CLI, which then
+has to be on `PATH`.
+| `rtlsdr-host` | control plane answering on TCP 50001, or a host whose ssh inspection finds the dongle or the binary | `tcp://<host>:50001` |
+
+The network is swept once: each worker asks the control plane for `status` and,
+when credentials are configured, records whether port 22 is open. Hosts that
+stay silent but accept ssh are then inspected read-only (`command -v rfstreamd`,
+`systemctl is-active rfstreamd`, the USB ids of the dongle and the host's own
+`uhd_find_devices`), capped by `max_ssh_hosts` so a busy lab network does not
+become dozens of logins.
+
+A USRP behind another host is therefore reported as **`uhd://`**, not as
+`tcp://`: the daemon there drives the dongle, while the radio is a UHD device.
+A host that has both produces both entries.
+
+### The `uhd://` target
+
+UHD addresses devices differently depending on the transport, so discovery
+builds the target from what `uhd_find_devices` actually reported:
+
+| Device reported | Target |
+|---|---|
+| `addr: 192.168.10.50` (networked) | `uhd://192.168.10.50` |
+| `serial: E3R2XYZ` only (USB) | `uhd://?args=serial=E3R2XYZ` |
+| nothing (single local device) | `uhd://` |
+
+`uhd://local` — what an empty address used to produce — became `addr=local` and
+opened nothing.
+
+### When the radio does not show up
+
+```bash
+python -m rfstream.discovery --subnet 192.168.10.0/24 --addr 192.168.10.150
+```
+
+The report prints the local addresses, the ARP table, duplicated MACs, the UHD
+enquiry (binary, FPGA images, devices) and the sources that were actually built.
+Two failures it makes obvious:
+
+* **fixed address outside the broadcast**: UHD discovers by broadcast, which does
+  not cross subnets. List the address in `uhd_addrs` (or `--addr`) and UHD is
+  asked about it directly.
+* **address clash**: a USRP whose fixed IP belongs to another machine (typically
+  the appliance) answers ARP but never UHD. Discovery flags it as a conflict and,
+  when the device has a serial, targets `uhd://?args=serial=<serial>`, which does
+  not depend on the IP at all.
+
+### USRP2 / N-Series: fixed address and FPGA images
+
+USRP2, N200 and N210 keep their IP in the motherboard EEPROM, so nothing but
+that address can find them. Two preconditions bite before the address matters:
+
+* **the FPGA image must come from the same UHD build.** A source build in
+  `/usr/local` looks for images in `/usr/local/share/uhd/images`; when they were
+  installed by the distribution package they live in `/usr/share/uhd/images`.
+  Discovery exports `UHD_IMAGES_DIR` for you, and the device itself needs its
+  own copy:
+
+  ```bash
+  uhd_images_downloader -i ~/uhd-images -t 'usrp2_n.*'
+  uhd_image_loader --args="type=usrp2,addr=192.168.10.2"
+  ```
+
+* **a power cycle after the write.** The FPGA is loaded from the SD card at
+  boot; until the radio restarts every tool reports
+  `Expected FPGA compatibility number 11, but got 8`.
+
+Changing the address:
+
+```bash
+scripts/usrp_set_ip.sh 192.168.10.2 192.168.10.13
+```
+
+The script downloads the images when missing, stops until the device is
+compatible, compiles `usrp_burn_mb_eeprom` when it is not installed and verifies
+the new address. Choose an address nobody else uses: a radio sharing the
+appliance's IP answers ARP only half of the time, which reads as "sometimes the
+USRP is not detected". Afterwards, either leave the radio on the lab subnet or
+list it explicitly:
+
+```toml
+[discovery]
+uhd_addrs = ["192.168.10.13"]
+```
+
+```bash
+# what a daemon answers, without python
+printf '{"cmd":"status"}\n' | nc 192.168.10.2 50001
+```
+
+Credentials never travel in `argv`: a password goes through `SSHPASS` (needs
+`sshpass`), a key through `-i`, and `Credentials.password` is excluded from
+`repr`. Discovery never starts, stops or reconfigures anything — an inspection
+that fails only shrinks the result list.
+
 ## 1. Build and install the daemon
 
 The binary links against the target's librtlsdr, so it is built *there*; the

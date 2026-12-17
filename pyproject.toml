@@ -15,6 +15,10 @@ dependencies = ["numpy>=1.24"]
 xarray = ["xarray>=2024.1"]
 hdf5 = ["h5py>=3.10"]
 viz = ["xarray>=2024.1", "holoviews>=1.19"]
+# pyuhd: bindings Python do UHD, usados só no alvo ``uhd://``. O PyPI publica
+# **apenas** wheels para Windows; no Linux os bindings vêm do próprio build do
+# UHD e são ligados no venv por ``scripts/link_pyuhd.sh``.
+uhd = ["uhd>=4.10,<4.11; sys_platform == 'win32'"]
 astro = ["xarray>=2024.1", "astropy>=6"]
 notebook = [
     "xarray>=2024.1",

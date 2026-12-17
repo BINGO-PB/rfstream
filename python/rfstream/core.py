@@ -10,7 +10,15 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, TypeAlias, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Final,
+    Literal,
+    Protocol,
+    TypeAlias,
+    runtime_checkable,
+)
 
 import numpy as np
 from numpy.typing import NDArray
@@ -20,8 +28,15 @@ from .types import ByteCount, Hertz, SampleCount, SampleRate, Seconds
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard for type checkers only
     from collections.abc import Iterable, Iterator
 
-SampleFormat: TypeAlias = Literal["CU8"]
-"""Supported on-the-wire sample format."""
+SampleFormat: TypeAlias = Literal["CU8", "CI16"]
+"""Supported sample formats.
+
+``CU8`` is the wire format of the daemon (unsigned 8-bit, what an RTL-SDR
+produces).  ``CI16`` carries signed 16-bit ``I, Q`` pairs and is what a USRP
+needs: casting its ``fc32`` samples down to 8 bits throws away everything but
+the two strongest bits of a quiet input, and the resulting white quantisation
+noise flattens the integrated spectrum.
+"""
 
 CU8: Final[SampleFormat] = "CU8"
 """Native RTL-SDR format: unsigned 8-bit interleaved ``I, Q`` pairs."""
@@ -29,14 +44,23 @@ CU8: Final[SampleFormat] = "CU8"
 CU8_SAMPLE_BYTES: Final[ByteCount] = 2
 """Bytes per complex sample in the CU8 format."""
 
+CI16: Final[SampleFormat] = "CI16"
+"""Signed 16-bit interleaved ``I, Q`` pairs, as the USRP delivers them."""
+
+CI16_SAMPLE_BYTES: Final[ByteCount] = 4
+"""Bytes per complex sample in the CI16 format."""
+
+SAMPLE_BYTES: Final[dict[str, ByteCount]] = {CU8: CU8_SAMPLE_BYTES, CI16: CI16_SAMPLE_BYTES}
+"""Bytes per complex sample, keyed by format."""
+
 
 @dataclass(frozen=True, slots=True)
 class StreamBlock:
     """One contiguous, gap-free block of raw acquisition samples.
 
     Attributes:
-        samples: Array of shape ``(N, 2)`` and dtype ``uint8`` holding ``(I, Q)``
-            pairs in the native CU8 representation.
+        samples: Array of shape ``(N, 2)`` holding ``(I, Q)`` pairs, either
+            ``uint8`` (CU8, the daemon) or ``int16`` (CI16, a USRP).
         sample_index: Index of the first complex sample in the block, counted
             from the start of the stream.
         sample_rate: Complex sample rate of the block in samples per second.
@@ -49,7 +73,7 @@ class StreamBlock:
             scientific layers to derive physics.
     """
 
-    samples: NDArray[np.uint8]
+    samples: NDArray[np.uint8] | NDArray[np.int16]
     sample_index: SampleCount
     sample_rate: SampleRate
     center_frequency: Hertz
@@ -61,8 +85,10 @@ class StreamBlock:
         """Validate the structural contract of a block."""
         if self.samples.ndim != 2 or self.samples.shape[1] != 2:
             raise ValueError(f"samples must have shape (N, 2), got {self.samples.shape}")
-        if self.samples.dtype != np.uint8:
-            raise ValueError(f"samples must be uint8 (CU8), got {self.samples.dtype}")
+        if self.samples.dtype not in (np.uint8, np.int16):
+            raise ValueError(
+                f"samples must be uint8 (CU8) or int16 (CI16), got {self.samples.dtype}"
+            )
         if self.sample_index < 0:
             raise ValueError(f"sample_index must be non-negative, got {self.sample_index}")
         if self.sample_rate <= 0:
@@ -76,9 +102,14 @@ class StreamBlock:
         return int(self.samples.shape[0])
 
     @property
+    def format(self) -> SampleFormat:
+        """Sample format carried by this block."""
+        return CI16 if self.samples.dtype == np.int16 else CU8
+
+    @property
     def nbytes(self) -> int:
         """Payload size of the block in bytes."""
-        return int(self.samples.size)
+        return int(self.samples.nbytes)
 
     @property
     def duration(self) -> Seconds:
@@ -92,8 +123,8 @@ class StreamBlock:
 
     @property
     def sample_format(self) -> SampleFormat:
-        """Sample format of the payload."""
-        return self.metadata.get("format", CU8)
+        """Sample format of the payload, derived from the dtype."""
+        return self.format
 
     @property
     def last_sample_index(self) -> SampleCount:
